@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Shopping List — HealthOS{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Grocery List</h1>
+    <p class="page-subtitle">Based on your past 7 days meal plan</p>
+  </div>
+  <button class="btn btn-secondary" onclick="window.print()">Print List</button>
+</div>
+
+<div class="shopping-container">
+  {% for aisle, items in shopping_list.items() %}
+  <div class="aisle-section">
+    <h3 class="aisle-title">{{ aisle }}</h3>
+    <ul class="item-list">
+      {% for name, qty in items.items() %}
+      <li>
+        <span>{{ name|title }}</span>
+        <span class="text-muted">{{ qty|round(1) }}g</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% else %}
+  <div class="empty-state">No items found for this week's plan.</div>
+  {% endfor %}
+</div>
+{% endblock %}

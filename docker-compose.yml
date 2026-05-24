@@ -1,0 +1,155 @@
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: systemos-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: systemos-searxng
+    restart: unless-stopped
+    volumes:
+      - ./config/searxng:/etc/searxng
+    ports:
+      - "8080:8080"
+    environment:
+      - SEARXNG_BASE_URL=http://lenovo-server:8080
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: systemos-ntfy
+    restart: unless-stopped
+    command: serve
+    volumes:
+      - ntfy_data:/var/lib/ntfy
+      - ./config/ntfy:/etc/ntfy
+    ports:
+      - "8002:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/v1/health | grep -q ok"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  gitea:
+    image: gitea/gitea:latest
+    container_name: systemos-gitea
+    restart: unless-stopped
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__database__DB_TYPE=sqlite3
+      - GITEA__server__DOMAIN=lenovo-server
+      - GITEA__server__ROOT_URL=http://lenovo-server:3001
+    volumes:
+      - gitea_data:/data
+    ports:
+      - "3001:3000"
+      - "222:22"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: systemos-caddy
+    restart: unless-stopped
+    volumes:
+      - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+
+  langfuse:
+    image: langfuse/langfuse:2
+    container_name: langfuse
+    restart: unless-stopped
+    ports:
+      - "3030:3000"
+    environment:
+      - DATABASE_URL=postgresql://daniel:${POSTGRES_PASSWORD}@systemos-postgres:5432/langfuse
+      - NEXTAUTH_SECRET=${LANGFUSE_SECRET}
+      - NEXTAUTH_URL=http://localhost:3030
+      - SALT=${LANGFUSE_SALT}
+    depends_on:
+      - postgres
+
+  volume_fixer:
+    image: alpine
+    container_name: volume_fixer
+    volumes:
+      - ./anythingllm-storage:/storage
+    entrypoint: ["chmod", "-R", "777", "/storage"]
+
+  anythingllm:
+    image: systemos-anythingllm:custom
+    container_name: anythingllm
+    restart: unless-stopped
+    ports:
+      - "3002:3001"
+    volumes:
+      - ./anythingllm-storage:/app/server/storage
+    environment:
+      - STORAGE_DIR=/app/server/storage
+      - DISABLE_TELEMETRY=true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - postgres
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: systemos-n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=n8n.lenovo-server.tail
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://n8n.lenovo-server.tail/
+      - GENERIC_TIMEZONE=Europe/London
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=systemos-postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=n8n
+      - DB_POSTGRESDB_USER=${POSTGRES_USER}
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-change-me-in-production}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  ntfy_data:
+  gitea_data:
+  caddy_data:
+  caddy_config:
+  n8n_data:
+
+networks:
+  default:
+    name: systemos-network

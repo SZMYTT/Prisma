@@ -1,0 +1,14 @@
+[Unit]
+Description=Hermes Agent Gateway
+After=network.target docker.service
+
+[Service]
+User=szmyt
+WorkingDirectory=/home/szmyt
+ExecStart=/home/szmyt/.local/bin/hermes gateway start
+Restart=on-failure
+RestartSec=10
+Environment=HOME=/home/szmyt
+
+[Install]
+WantedBy=multi-user.target

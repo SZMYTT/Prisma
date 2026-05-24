@@ -1,0 +1,376 @@
+{% extends "base.html" %}
+{% block title %}Workouts — HealthOS{% endblock %}
+
+{% block content %}
+
+<!-- Active session bar (hidden until session starts) -->
+<div class="session-bar" id="session-bar" style="display:none;">
+  <div class="session-info">
+    <span class="session-name" id="session-name"></span>
+    <span class="session-timer" id="session-timer">0:00</span>
+  </div>
+  <div style="display:flex;gap:8px;">
+    <button class="btn btn-secondary btn-sm" onclick="addExerciseToSession()">+ Exercise</button>
+    <button class="btn btn-primary btn-sm" onclick="finishWorkout()">Finish Workout</button>
+  </div>
+</div>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Workouts</h1>
+    <p class="page-subtitle">Progressive overload tracking</p>
+  </div>
+  <button class="btn btn-secondary" onclick="showNewTemplateModal()">+ New Template</button>
+</div>
+
+<!-- Two-column layout: templates left, active session right -->
+<div class="activity-layout" id="main-grid">
+
+  <!-- Left: templates + library -->
+  <div style="display:flex;flex-direction:column;gap:14px;">
+
+    <!-- Templates -->
+    <div class="card">
+      <div class="card-title">Templates</div>
+      {% if templates %}
+        <div style="display:flex;flex-direction:column;">
+          {% for t in templates %}
+          <div class="template-row" onclick="startSession({{ t.id }}, '{{ t.name|e }}')">
+            <div>
+              <div class="template-name">{{ t.name }}</div>
+              {% if t.notes %}<div class="template-meta">{{ t.notes }}</div>{% endif %}
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="event.stopPropagation();startSession({{ t.id }}, '{{ t.name|e }}')">
+              ▶ Start
+            </button>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">No templates yet — create one to get started.</div>
+      {% endif %}
+    </div>
+
+    <!-- Quick start -->
+    <div class="card">
+      <div class="card-title">Quick Start</div>
+      <p style="font-size:12.5px;color:var(--c-text-muted);margin-bottom:12px;">
+        Start an ad-hoc session without a template.
+      </p>
+      <button class="btn btn-secondary btn-full" onclick="startSession(null, 'Ad-hoc Session')">
+        Start empty session
+      </button>
+    </div>
+
+  </div>
+
+  <!-- Right: active session exercises (hidden until session starts) -->
+  <div id="session-panel" style="display:none;">
+    <div id="exercise-list" style="display:flex;flex-direction:column;gap:14px;"></div>
+  </div>
+
+</div>
+
+<!-- Recent workouts -->
+<div style="margin-top:20px;">
+  <div class="section-label">Recent Workouts</div>
+  <div id="workout-history">
+    <div class="empty-state">Loading…</div>
+  </div>
+</div>
+
+
+<!-- ── New Template Modal ──────────────────────────────── -->
+<div class="modal-overlay" id="template-modal">
+  <div class="modal-box" style="width:520px;">
+    <div class="modal-header">
+      <div class="modal-title">New Template</div>
+      <button class="modal-close" onclick="closeTemplateModal()">×</button>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Template name</label>
+      <input class="form-input" id="tmpl-name" placeholder="e.g. Push A" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Notes (optional)</label>
+      <input class="form-input" id="tmpl-notes" placeholder="Chest / shoulders / triceps…" />
+    </div>
+    <div style="margin-bottom:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+        <label class="form-label" style="margin:0;">Exercises</label>
+        <button class="btn btn-secondary btn-sm" onclick="addExerciseRow()">+ Add</button>
+      </div>
+      <div id="tmpl-exercises" style="display:flex;flex-direction:column;gap:7px;"></div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+      <button class="btn btn-secondary" onclick="closeTemplateModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveTemplate()">Save template</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Add Exercise to Session Modal ──────────────────── -->
+<div class="modal-overlay" id="add-ex-modal">
+  <div class="modal-box" style="width:380px;">
+    <div class="modal-header">
+      <div class="modal-title">Add Exercise</div>
+      <button class="modal-close" onclick="closeAddExModal()">×</button>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Exercise</label>
+      <select class="form-select" id="add-ex-select"></select>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+      <button class="btn btn-secondary" onclick="closeAddExModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="confirmAddExercise()">Add</button>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── State ────────────────────────────────────────────────────
+let _logId     = null;
+let _startTime = null;
+let _timerInt  = null;
+let _exercises = {{ exercises | tojson }};
+let _sessionEx = [];
+
+// ── Timer ─────────────────────────────────────────────────────
+function startTimer() {
+  _startTime = Date.now();
+  _timerInt  = setInterval(() => {
+    const s = Math.floor((Date.now() - _startTime) / 1000);
+    document.getElementById('session-timer').textContent =
+      `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 1000);
+}
+
+// ── Start session ─────────────────────────────────────────────
+async function startSession(templateId, name) {
+  const res = await fetch('/api/workouts/start', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ template_id: templateId, name }),
+  });
+  const data = await res.json();
+  _logId = data.log_id;
+
+  document.getElementById('session-bar').style.display = 'flex';
+  document.getElementById('session-name').textContent  = name;
+  document.getElementById('session-panel').style.display = 'block';
+  document.getElementById('main-grid').style.gridTemplateColumns = '260px 1fr';
+  startTimer();
+
+  if (templateId) {
+    const tmpl = await fetch(`/api/templates/${templateId}`).then(r => r.json());
+    for (const ex of tmpl.exercises) {
+      await addExerciseBlock(ex.exercise_id, ex.exercise_name);
+    }
+  }
+  showToast('Session started — go lift!');
+}
+
+// ── Exercise block ────────────────────────────────────────────
+async function addExerciseBlock(exerciseId, exerciseName) {
+  const history = await fetch(`/api/exercises/${exerciseId}/history?limit=1`).then(r => r.json());
+  const ghost   = history.length ? `Last: ${history[0].weight ?? '—'}kg × ${history[0].reps ?? '—'}` : null;
+
+  const exObj = { exercise_id: exerciseId, name: exerciseName, sets: [] };
+  _sessionEx.push(exObj);
+  const idx = _sessionEx.length - 1;
+
+  const div = document.createElement('div');
+  div.className = 'card';
+  div.id = `ex-block-${idx}`;
+  div.innerHTML = `
+    <div class="card-title">
+      <span>${exerciseName}</span>
+      ${ghost ? `<span class="badge badge-neutral">${ghost}</span>` : ''}
+    </div>
+    <div class="set-table">
+      <div class="set-header">
+        <span>#</span><span>Exercise</span><span>Weight (kg)</span><span>Reps</span><span>Vol</span><span></span>
+      </div>
+      <div id="set-rows-${idx}"></div>
+    </div>
+    <button class="btn btn-secondary btn-sm" style="margin-top:10px;"
+            onclick="addSetRow(${idx}, ${exerciseId})">+ Set</button>
+  `;
+  document.getElementById('exercise-list').appendChild(div);
+  addSetRow(idx, exerciseId);
+}
+
+// ── Set row ───────────────────────────────────────────────────
+function addSetRow(exIdx, exerciseId) {
+  const container = document.getElementById(`set-rows-${exIdx}`);
+  const setNum    = container.children.length + 1;
+
+  const row = document.createElement('div');
+  row.className = 'set-row';
+  row.dataset.setNum    = setNum;
+  row.dataset.exerciseId = exerciseId;
+  row.innerHTML = `
+    <span class="set-num">${setNum}</span>
+    <span style="font-size:12px;color:var(--c-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="ex-name-${exIdx}"></span>
+    <input class="set-input" type="number" placeholder="kg" step="0.5" min="0" oninput="calcVol(this)" />
+    <input class="set-input" type="number" placeholder="reps" min="1" max="100" oninput="calcVol(this)" />
+    <span class="set-vol">—</span>
+    <button class="btn set-log-btn" onclick="logSet(this, ${exIdx})">✓</button>
+  `;
+  container.appendChild(row);
+}
+
+function calcVol(input) {
+  const row    = input.closest('.set-row');
+  const inputs = row.querySelectorAll('.set-input');
+  const w = parseFloat(inputs[0].value), r = parseInt(inputs[1].value);
+  row.querySelector('.set-vol').textContent = (!isNaN(w) && !isNaN(r)) ? (w * r).toFixed(0) : '—';
+}
+
+async function logSet(btn, exIdx) {
+  const row       = btn.closest('.set-row');
+  const inputs    = row.querySelectorAll('.set-input');
+  const weight    = parseFloat(inputs[0].value) || null;
+  const reps      = parseInt(inputs[1].value)   || null;
+  const setNum    = parseInt(row.dataset.setNum);
+  const exerciseId = parseInt(row.dataset.exerciseId);
+
+  const res = await fetch(`/api/workouts/${_logId}/sets`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ exercise_id: exerciseId, set_number: setNum, weight, reps }),
+  });
+
+  if (res.status === 201) {
+    btn.classList.add('logged');
+    row.style.opacity = '0.6';
+    showToast(`Set ${setNum} — ${weight ?? '—'}kg × ${reps ?? '—'}`);
+  } else {
+    showToast('Error logging set', 'error');
+  }
+}
+
+// ── Finish workout ────────────────────────────────────────────
+async function finishWorkout() {
+  if (!_logId) return;
+  await fetch(`/api/workouts/${_logId}/finish`, { method: 'PUT' });
+  clearInterval(_timerInt);
+  document.getElementById('session-bar').style.display   = 'none';
+  document.getElementById('session-panel').style.display = 'none';
+  document.getElementById('session-panel').innerHTML =
+    '<div id="exercise-list" style="display:flex;flex-direction:column;gap:14px;"></div>';
+  document.getElementById('main-grid').style.gridTemplateColumns = '';
+  _logId = null; _sessionEx = [];
+  showToast('Workout saved! 💪');
+  loadHistory();
+}
+
+// ── Modal helpers ─────────────────────────────────────────────
+function _showModal(id) { document.getElementById(id).style.display = 'flex'; }
+function _hideModal(id) { document.getElementById(id).style.display = 'none'; }
+
+// ── Add exercise to session ───────────────────────────────────
+function addExerciseToSession() {
+  const sel = document.getElementById('add-ex-select');
+  sel.innerHTML = _exercises.map(e =>
+    `<option value="${e.id}" data-name="${e.name}">${e.name}${e.muscle_group ? ' · ' + e.muscle_group : ''}</option>`
+  ).join('');
+  _showModal('add-ex-modal');
+}
+function closeAddExModal() { _hideModal('add-ex-modal'); }
+async function confirmAddExercise() {
+  const sel  = document.getElementById('add-ex-select');
+  const id   = parseInt(sel.value);
+  const name = sel.options[sel.selectedIndex].dataset.name;
+  closeAddExModal();
+  await addExerciseBlock(id, name);
+}
+
+// ── Template modal ────────────────────────────────────────────
+function showNewTemplateModal() {
+  document.getElementById('tmpl-exercises').innerHTML = '';
+  document.getElementById('tmpl-name').value  = '';
+  document.getElementById('tmpl-notes').value = '';
+  addExerciseRow();
+  _showModal('template-modal');
+}
+function closeTemplateModal() { _hideModal('template-modal'); }
+function addExerciseRow() {
+  const container = document.getElementById('tmpl-exercises');
+  const row = document.createElement('div');
+  row.className = 'form-row';
+  row.style.alignItems = 'center';
+  row.innerHTML = `
+    <div class="form-group" style="flex:3;margin:0;">
+      <select class="form-select ex-pick">
+        ${_exercises.map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
+      </select>
+    </div>
+    <div class="form-group" style="flex:1;margin:0;">
+      <input class="form-input" type="number" placeholder="Sets" min="1" max="20" style="text-align:center;" />
+    </div>
+    <div class="form-group" style="flex:1;margin:0;">
+      <input class="form-input" type="text" placeholder="Reps" style="text-align:center;" />
+    </div>
+    <button onclick="this.parentElement.remove()" style="color:var(--c-text-muted);font-size:18px;padding:0 6px;flex-shrink:0;">×</button>
+  `;
+  container.appendChild(row);
+}
+async function saveTemplate() {
+  const name = document.getElementById('tmpl-name').value.trim();
+  if (!name) { showToast('Enter a template name', 'error'); return; }
+
+  const rows = document.querySelectorAll('#tmpl-exercises .form-row');
+  const exercises = Array.from(rows).map((row, i) => {
+    const inputs = row.querySelectorAll('input');
+    return {
+      exercise_id: parseInt(row.querySelector('.ex-pick').value),
+      order_index: i,
+      target_sets: parseInt(inputs[0].value) || null,
+      target_reps: inputs[1].value.trim() || null,
+    };
+  });
+
+  const res = await fetch('/api/templates', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, notes: document.getElementById('tmpl-notes').value.trim(), exercises }),
+  });
+  if (res.status === 201) {
+    showToast('Template saved'); closeTemplateModal(); location.reload();
+  } else {
+    showToast('Error saving template', 'error');
+  }
+}
+
+// ── History ───────────────────────────────────────────────────
+async function loadHistory() {
+  const data = await fetch('/api/workouts?limit=12').then(r => r.json());
+  const el   = document.getElementById('workout-history');
+  if (!data.length) {
+    el.innerHTML = '<div class="empty-state">No workouts logged yet.</div>';
+    return;
+  }
+  el.innerHTML = data.map(w => {
+    const d   = new Date(w.started_at);
+    const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const dur  = w.finished_at
+      ? Math.round((new Date(w.finished_at) - d) / 60000) + ' min'
+      : '<span style="color:var(--c-warning);">in progress</span>';
+    const vol = w.total_volume > 0 ? w.total_volume.toLocaleString(undefined, {maximumFractionDigits:0}) + ' kg' : '—';
+    return `<div class="workout-row">
+      <div class="workout-row-left">
+        <span class="workout-row-name">${w.name || 'Session'}</span>
+        <span class="workout-row-meta">${date} · ${dur} · ${w.set_count} sets</span>
+      </div>
+      <div>
+        <div class="workout-row-vol">${vol}</div>
+        <div class="workout-row-vol-label">total vol</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+loadHistory();
+</script>
+{% endblock %}

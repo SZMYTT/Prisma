@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CodingOS</title>
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
+    <style>
+        .task-input-preview {
+            font-size: 0.85rem;
+            color: var(--c-text-secondary);
+            margin-top: 6px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .task-output {
+            font-size: 0.8rem;
+            color: var(--c-text-muted);
+            font-family: monospace;
+            margin-top: 8px;
+            padding: 8px;
+            background: var(--c-input-bg);
+            border-radius: 4px;
+            max-height: 120px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+            line-height: 1.4;
+            display: none;
+        }
+        .task-output.visible { display: block; }
+        .task-card.running .task-output { display: block; }
+        .task-card.done .task-output { display: block; }
+
+        .task-toggle {
+            font-size: 0.75rem;
+            color: var(--c-text-muted);
+            cursor: pointer;
+            margin-top: 6px;
+            display: inline-block;
+        }
+        .task-toggle:hover { color: var(--c-text-primary); }
+
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+        .badge.running::before {
+            content: '● ';
+            animation: pulse-dot 1.2s ease-in-out infinite;
+        }
+
+        .chat-header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .clear-btn {
+            font-size: 0.8rem;
+            color: var(--c-text-muted);
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 4px 8px;
+            border-radius: 4px;
+        }
+        .clear-btn:hover {
+            background: var(--c-input-bg);
+            color: var(--c-text-primary);
+        }
+
+        .badge.pending_approval { background-color: rgba(140,116,85,0.15); color: var(--c-gold-dark); border: 1px solid rgba(140,116,85,0.3); }
+        .badge.approved { background-color: rgba(42,91,107,0.15); color: #2A5B6B; border: 1px solid rgba(42,91,107,0.3); }
+        .badge.awaiting_children { background-color: rgba(107,133,120,0.15); color: var(--c-text-muted); border: 1px solid rgba(107,133,120,0.3); }
+    </style>
+</head>
+<body>
+    <div class="app-layout">
+        <!-- Sidebar -->
+        <nav class="sidebar">
+            <div class="brand">CodingOS</div>
+            <div class="nav-links">
+                <a href="/" class="active">Intelligence Core</a>
+                <a href="/mac">Mac / Ollama</a>
+                <a href="/logout">Logout</a>
+            </div>
+
+            <div class="sys-status" id="status-panel">
+                <div class="status-item">
+                    <div class="status-indicator" id="llm-dot"></div>
+                    <span id="llm-text">LLM: Checking…</span>
+                </div>
+                <div class="status-item">
+                    <div class="status-indicator" id="orch-dot"></div>
+                    <span id="orch-text">Orchestrator: Checking…</span>
+                    <button class="action-btn" id="start-orch-btn" style="display:none" onclick="startOrchestrator()">Start</button>
+                </div>
+            </div>
+        </nav>
+
+        <!-- Chat -->
+        <main class="chat-container">
+            <div class="chat-header">
+                <div class="chat-header-row">
+                    <h2>Intelligence Core</h2>
+                    <button class="clear-btn" onclick="clearHistory()">Clear history</button>
+                </div>
+            </div>
+
+            <div class="chat-messages" id="chat-messages"></div>
+
+            <div class="chat-input-area">
+                <form id="chat-form">
+                    <textarea id="chat-input" placeholder="e.g. 'Build a stock alert system for fitOS'" rows="1"></textarea>
+                    <button type="submit" class="send-btn">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="22" y1="2" x2="11" y2="13"></line>
+                            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                        </svg>
+                    </button>
+                </form>
+            </div>
+        </main>
+
+        <!-- Queue Panel -->
+        <aside class="queue-panel">
+            <div class="queue-header">
+                <h3>Task Queue</h3>
+                <span class="refresh-btn" onclick="fetchQueue()">↻</span>
+            </div>
+            <div class="task-list" id="task-list">
+                <div class="empty-state">No active tasks</div>
+            </div>
+        </aside>
+    </div>
+
+    <script>
+        // ── WebSocket ────────────────────────────────────────────
+        const chatMessages = document.getElementById('chat-messages');
+        const chatForm     = document.getElementById('chat-form');
+        const chatInput    = document.getElementById('chat-input');
+
+        let ws;
+        function connectWS() {
+            ws = new WebSocket(`ws://${location.host}/ws/chat`);
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === 'history') {
+                    appendMessage(data.role, data.content, data.task_id, true);
+                } else if (data.type === 'message') {
+                    appendMessage(data.role, data.content, data.task_id);
+                    if (data.task_id) setTimeout(fetchQueue, 800);
+                }
+            };
+
+            ws.onclose = () => setTimeout(connectWS, 3000);
+        }
+        connectWS();
+
+        chatForm.onsubmit = (e) => {
+            e.preventDefault();
+            const text = chatInput.value.trim();
+            if (!text || ws.readyState !== WebSocket.OPEN) return;
+            appendMessage('user', text);
+            ws.send(JSON.stringify({ content: text }));
+            chatInput.value = '';
+            chatInput.style.height = 'auto';
+            setTimeout(fetchQueue, 1500);
+        };
+
+        chatInput.addEventListener('input', function () {
+            this.style.height = 'auto';
+            this.style.height = this.scrollHeight + 'px';
+        });
+        chatInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                chatForm.dispatchEvent(new Event('submit'));
+            }
+        });
+
+        function appendMessage(role, content, taskId = null, isHistory = false) {
+            const div = document.createElement('div');
+            div.className = `message ${role}`;
+            if (isHistory) div.dataset.history = '1';
+
+            let html = content
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+            div.innerHTML = `
+                <div class="avatar">${role === 'user' ? 'D' : 'OS'}</div>
+                <div class="content">${html}</div>
+            `;
+            chatMessages.appendChild(div);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        // ── Clear history ───────────────────────────────────────
+        async function clearHistory() {
+            if (!confirm('Clear all chat history?')) return;
+            await fetch('/api/chat/history', { method: 'DELETE' });
+            chatMessages.innerHTML = '';
+        }
+
+        // ── Queue panel ─────────────────────────────────────────
+        let _runningCount = 0;
+
+        async function fetchQueue() {
+            try {
+                const res  = await fetch('/api/queue');
+                const data = await res.json();
+                const taskList = document.getElementById('task-list');
+
+                if (!data.tasks || data.tasks.length === 0) {
+                    taskList.innerHTML = '<div class="empty-state">No active tasks</div>';
+                    _runningCount = 0;
+                    return;
+                }
+
+                _runningCount = data.tasks.filter(t => t.status === 'running').length;
+
+                taskList.innerHTML = data.tasks.map(t => {
+                    const inputPreview = (t.input || '').slice(0, 80).replace(/</g,'&lt;');
+                    const outputText   = (t.output || '').trim();
+                    const outputPreview = outputText
+                        ? outputText.slice(-400).replace(/</g,'&lt;')
+                        : '';
+                    const showOutput = ['running', 'done', 'awaiting_children'].includes(t.status);
+
+                    return `
+                    <div class="task-card ${t.status}" data-id="${t.id}">
+                        <div class="task-header">
+                            <span class="task-id">${t.id.substring(0,8)}</span>
+                            <span class="badge ${t.status}">${t.status.replace('_',' ')}</span>
+                        </div>
+                        <div class="task-type">${t.task_type}</div>
+                        ${inputPreview ? `<div class="task-input-preview">${inputPreview}…</div>` : ''}
+                        ${outputPreview ? `
+                            <span class="task-toggle" onclick="toggleOutput(this)">▸ output</span>
+                            <div class="task-output ${showOutput ? 'visible' : ''}">${outputPreview}</div>
+                        ` : ''}
+                    </div>`;
+                }).join('');
+            } catch (e) {
+                console.error('Queue fetch failed', e);
+            }
+        }
+
+        function toggleOutput(btn) {
+            const out = btn.nextElementSibling;
+            if (out.classList.toggle('visible')) {
+                btn.textContent = '▾ output';
+                out.scrollTop = out.scrollHeight;
+            } else {
+                btn.textContent = '▸ output';
+            }
+        }
+
+        // Fast-poll when tasks are running, slow otherwise
+        function schedulePoll() {
+            const delay = _runningCount > 0 ? 2000 : 6000;
+            setTimeout(async () => { await fetchQueue(); schedulePoll(); }, delay);
+        }
+        fetchQueue().then(schedulePoll);
+
+        // ── System status ───────────────────────────────────────
+        async function fetchSystemStatus() {
+            try {
+                const res  = await fetch('/api/system/status');
+                const data = await res.json();
+
+                const llmDot  = document.getElementById('llm-dot');
+                const llmText = document.getElementById('llm-text');
+                llmDot.className  = 'status-indicator ' + (data.llm.online ? 'online' : 'offline');
+                llmText.textContent = data.llm.online ? 'LLM: Online' : 'LLM: Offline';
+
+                const orchDot  = document.getElementById('orch-dot');
+                const orchText = document.getElementById('orch-text');
+                const startBtn = document.getElementById('start-orch-btn');
+                if (data.orchestrator.online) {
+                    orchDot.className = 'status-indicator online';
+                    orchText.textContent = 'Orchestrator: Running';
+                    startBtn.style.display = 'none';
+                } else {
+                    orchDot.className = 'status-indicator offline';
+                    orchText.textContent = 'Orchestrator: Stopped';
+                    startBtn.style.display = 'inline-block';
+                }
+            } catch (e) {
+                console.error('Status fetch failed', e);
+            }
+        }
+
+        async function startOrchestrator() {
+            const btn = document.getElementById('start-orch-btn');
+            btn.textContent = 'Starting…';
+            btn.disabled = true;
+            try {
+                await fetch('/api/system/orchestrator/start', { method: 'POST' });
+                setTimeout(fetchSystemStatus, 2000);
+            } catch (e) {
+                console.error(e);
+            }
+            btn.textContent = 'Start';
+            btn.disabled = false;
+        }
+
+        setInterval(fetchSystemStatus, 8000);
+        fetchSystemStatus();
+    </script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# SystemOS Caddy Configuration
+# Reverse proxy for all internal services
+
+:80 {
+    respond "SystemOS is running" 200
+}
+
+hermes.lenovo-server.tail {
+    reverse_proxy localhost:8090
+}
+
+anythingllm.lenovo-server.tail {
+    reverse_proxy anythingllm:3001
+}
+
+n8n.lenovo-server.tail {
+    reverse_proxy systemos-n8n:5678
+}
+
+langfuse.lenovo-server.tail {
+    reverse_proxy langfuse:3000
+}
+
+gitea.lenovo-server.tail {
+    reverse_proxy systemos-gitea:3000
+}

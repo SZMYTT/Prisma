@@ -1,0 +1,447 @@
+{% extends "base.html" %}
+{% block title %}Food Diary — HealthOS{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Food Diary</h1>
+    <p class="page-subtitle" id="diaryDate"></p>
+  </div>
+  <div style="display:flex;gap:8px;">
+    <button class="btn btn-secondary btn-sm" onclick="openTargets()">⚙ Targets</button>
+    <button class="btn btn-primary" onclick="openAddFood('meal')">+ Log Food</button>
+  </div>
+</div>
+
+<div class="diary-layout">
+
+  <!-- Left: macro panel (sticky) -->
+  <div class="card" style="position:sticky;top:0;">
+    <div class="macro-panel-label">Today's Nutrition</div>
+
+    <!-- Kcal ring -->
+    <div class="kcal-ring-wrap">
+      <canvas id="kcalRing" height="150"></canvas>
+      <div class="kcal-ring-center">
+        <span class="kcal-num" id="kcalConsumed">0</span>
+        <span class="kcal-sub">of <span id="kcalTarget">—</span> kcal</span>
+      </div>
+    </div>
+
+    <!-- Remaining progress bars -->
+    <div class="macro-remain-row">
+      <div class="macro-remain-item">
+        <div class="macro-remain-header">
+          <span>Protein</span>
+          <span id="proteinLabel">0 / — g</span>
+        </div>
+        <div class="macro-remain-bar">
+          <div class="macro-remain-fill" id="proteinFill" style="width:0%;background:var(--c-protein);"></div>
+        </div>
+      </div>
+      <div class="macro-remain-item">
+        <div class="macro-remain-header">
+          <span>Carbs</span>
+          <span id="carbsLabel">0 / — g</span>
+        </div>
+        <div class="macro-remain-bar">
+          <div class="macro-remain-fill" id="carbsFill" style="width:0%;background:var(--c-carbs);"></div>
+        </div>
+      </div>
+      <div class="macro-remain-item">
+        <div class="macro-remain-header">
+          <span>Fat</span>
+          <span id="fatLabel">0 / — g</span>
+        </div>
+        <div class="macro-remain-bar">
+          <div class="macro-remain-fill" id="fatFill" style="width:0%;background:var(--c-fat);"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mini P/C/F rings -->
+    <div class="macro-rings-row">
+      <div class="macro-ring-item">
+        <canvas id="proteinRing" style="width:60px;height:60px;"></canvas>
+        <div class="m-val" id="proteinVal">0g</div>
+        <div class="m-label">Protein</div>
+      </div>
+      <div class="macro-ring-item">
+        <canvas id="carbsRing" style="width:60px;height:60px;"></canvas>
+        <div class="m-val" id="carbsVal">0g</div>
+        <div class="m-label">Carbs</div>
+      </div>
+      <div class="macro-ring-item">
+        <canvas id="fatRing" style="width:60px;height:60px;"></canvas>
+        <div class="m-val" id="fatVal">0g</div>
+        <div class="m-label">Fat</div>
+      </div>
+    </div>
+
+    <!-- Water -->
+    <div class="water-section">
+      <div class="water-lbl-row">
+        <span>💧 Water</span>
+        <span id="waterLabel">0 / — L</span>
+      </div>
+      <div class="water-track">
+        <div class="water-fill" id="waterFill" style="width:0%"></div>
+      </div>
+      <div class="water-btns">
+        <button class="water-quick-btn" onclick="logWater(150)">+150</button>
+        <button class="water-quick-btn" onclick="logWater(250)">+250</button>
+        <button class="water-quick-btn" onclick="logWater(500)">+500</button>
+      </div>
+    </div>
+
+    <!-- Remaining calories callout -->
+    <div style="background:var(--c-input-bg);border:1px solid var(--c-card-border);border-radius:7px;padding:10px 12px;text-align:center;margin-bottom:12px;">
+      <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.9px;color:var(--c-text-muted);margin-bottom:2px;">Remaining</div>
+      <div style="font-family:'Playfair Display',serif;font-size:22px;font-weight:700;color:var(--c-text-primary);" id="kcalRemaining">—</div>
+      <div style="font-size:11px;color:var(--c-text-muted);">kcal left today</div>
+    </div>
+
+    <button class="link-btn" style="display:block;text-align:center;width:100%;" onclick="openTargets()">
+      ⚙ Edit daily targets
+    </button>
+  </div>
+
+  <!-- Right: meal feed -->
+  <div id="diaryFeed">
+    <div class="diary-empty">Loading diary…</div>
+  </div>
+
+</div>
+
+<!-- ── Targets modal ─────────────────────────────────────── -->
+<div class="modal-overlay" id="targetsModal">
+  <div class="modal-box" style="width:360px;">
+    <div class="modal-header">
+      <span class="modal-title">Daily Targets</span>
+      <button class="modal-close" onclick="closeTargets()">×</button>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Calories (kcal)</label>
+      <input class="form-input" type="number" id="tKcal" placeholder="2500">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Protein (g)</label>
+      <input class="form-input" type="number" id="tProtein" placeholder="180">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Carbs (g)</label>
+      <input class="form-input" type="number" id="tCarbs" placeholder="250">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Fat (g)</label>
+      <input class="form-input" type="number" id="tFat" placeholder="80">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Water (ml)</label>
+      <input class="form-input" type="number" id="tWater" placeholder="2500">
+    </div>
+    <div class="form-row" style="margin-top:4px;">
+      <button class="btn btn-secondary btn-full" onclick="closeTargets()">Cancel</button>
+      <button class="btn btn-primary btn-full" onclick="saveTargets()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Add food modal ────────────────────────────────────── -->
+<div class="modal-overlay" id="addFoodModal">
+  <div class="modal-box" style="width:420px;">
+    <div class="modal-header">
+      <span class="modal-title">Log Food</span>
+      <button class="modal-close" onclick="closeAddFood()">×</button>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Meal</label>
+      <select class="form-select" id="addMealType">
+        <option value="breakfast">Breakfast</option>
+        <option value="lunch">Lunch</option>
+        <option value="dinner">Dinner</option>
+        <option value="snack">Snack</option>
+      </select>
+    </div>
+    <div class="form-group food-search-wrap">
+      <label class="form-label">Search food</label>
+      <input class="form-input" type="text" id="foodSearch"
+             placeholder="e.g. Chicken breast…" oninput="searchFood()">
+      <div class="food-search-dropdown" id="foodDropdown"></div>
+    </div>
+    <div id="foodQtyWrap" style="display:none;" class="form-group">
+      <label class="form-label">Quantity (g)</label>
+      <input class="form-input" type="number" id="foodQty" value="100">
+    </div>
+    <div id="foodMacroPreview" style="display:none;background:var(--c-input-bg);border:1px solid var(--c-card-border);border-radius:6px;padding:8px 12px;font-size:12.5px;color:var(--c-text-muted);margin-bottom:10px;"></div>
+    <input type="hidden" id="selectedFoodId">
+    <input type="hidden" id="selectedFoodData">
+    <div class="form-row" style="margin-top:4px;">
+      <button class="btn btn-secondary btn-full" onclick="closeAddFood()">Cancel</button>
+      <button class="btn btn-primary btn-full" onclick="submitFood()">Log</button>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let diary = { meals: [], totals: {}, targets: {}, water_ml: 0 };
+let charts = {};
+
+const RING_COLORS = { kcal: '#8C7455', protein: '#3A6B4A', carbs: '#2A5B6B', fat: '#9B7A2A' };
+const MEAL_ORDER  = ['breakfast', 'lunch', 'dinner', 'snack', 'meal'];
+const MEAL_ICONS  = { breakfast: '🌅', lunch: '☀️', dinner: '🌙', snack: '🍎', meal: '🍽' };
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('diaryDate').textContent =
+    new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  initRings();
+  loadDiary();
+});
+
+// ── Chart rings ──────────────────────────────────────────────
+function makeRing(id, color, size) {
+  const canvas = document.getElementById(id);
+  canvas.width  = size;
+  canvas.height = size;
+  return new Chart(canvas.getContext('2d'), {
+    type: 'doughnut',
+    data: { datasets: [{ data: [0, 100], backgroundColor: [color, 'rgba(128,128,128,0.10)'], borderWidth: 0, borderRadius: 3 }] },
+    options: {
+      responsive: false,
+      cutout: '72%', rotation: -90, circumference: 360,
+      plugins: { legend: { display: false }, tooltip: { enabled: false } },
+      animation: { duration: 500 }
+    }
+  });
+}
+function initRings() {
+  charts.kcal    = makeRing('kcalRing',    RING_COLORS.kcal,    150);
+  charts.protein = makeRing('proteinRing', RING_COLORS.protein, 64);
+  charts.carbs   = makeRing('carbsRing',   RING_COLORS.carbs,   64);
+  charts.fat     = makeRing('fatRing',     RING_COLORS.fat,     64);
+}
+function updateRing(chart, val, max) {
+  const pct = max > 0 ? Math.min(val / max, 1) : 0;
+  chart.data.datasets[0].data = [pct * 100, Math.max(0, (1 - pct) * 100)];
+  chart.update('none');
+}
+function pct(v, m) { return m > 0 ? Math.min(v / m * 100, 100).toFixed(1) + '%' : '0%'; }
+
+// ── Load diary ───────────────────────────────────────────────
+async function loadDiary() {
+  const res = await fetch('/api/diary/today');
+  diary = await res.json();
+  renderMacros();
+  renderFeed();
+}
+
+function renderMacros() {
+  const { totals: t, targets: tg, water_ml: w } = diary;
+  const tk = tg.kcal || 2500, tp = tg.protein_g || 180, tc = tg.carbs_g || 250, tf = tg.fat_g || 80, tw = tg.water_ml || 2500;
+  const ck = Math.round(t.kcal || 0), cp = Math.round(t.protein_g || 0), cc = Math.round(t.carbs_g || 0), cf = Math.round(t.fat_g || 0);
+
+  document.getElementById('kcalConsumed').textContent = ck;
+  document.getElementById('kcalTarget').textContent   = tk;
+  document.getElementById('kcalRemaining').textContent = Math.max(0, tk - ck);
+
+  updateRing(charts.kcal,    ck, tk);
+  updateRing(charts.protein, cp, tp);
+  updateRing(charts.carbs,   cc, tc);
+  updateRing(charts.fat,     cf, tf);
+
+  document.getElementById('proteinVal').textContent = cp + 'g';
+  document.getElementById('carbsVal').textContent   = cc + 'g';
+  document.getElementById('fatVal').textContent     = cf + 'g';
+
+  document.getElementById('proteinLabel').textContent = `${cp} / ${tp} g`;
+  document.getElementById('carbsLabel').textContent   = `${cc} / ${tc} g`;
+  document.getElementById('fatLabel').textContent     = `${cf} / ${tf} g`;
+
+  document.getElementById('proteinFill').style.width = pct(cp, tp);
+  document.getElementById('carbsFill').style.width   = pct(cc, tc);
+  document.getElementById('fatFill').style.width     = pct(cf, tf);
+
+  const wL = w / 1000, twL = tw / 1000;
+  document.getElementById('waterLabel').textContent  = `${wL.toFixed(1)} / ${twL.toFixed(1)} L`;
+  document.getElementById('waterFill').style.width   = pct(w, tw);
+}
+
+function renderFeed() {
+  const feed = document.getElementById('diaryFeed');
+  const { meals } = diary;
+
+  if (!meals || !meals.length) {
+    feed.innerHTML = `<div class="diary-empty">
+      <div style="font-size:32px;margin-bottom:10px;">🍽</div>
+      <div style="font-size:15px;font-weight:600;color:var(--c-text-primary);margin-bottom:6px;">Nothing logged yet today</div>
+      <div style="font-size:13px;">Hit <strong>+ Log Food</strong> to start tracking</div>
+    </div>`;
+    return;
+  }
+
+  const groups = {};
+  meals.forEach(m => { const t = m.meal_type || 'meal'; (groups[t] = groups[t] || []).push(m); });
+
+  feed.innerHTML = '';
+  for (const type of MEAL_ORDER) {
+    const items = groups[type];
+    if (!items?.length) continue;
+    const groupKcal   = items.reduce((s, m) => s + (m.kcal    || 0), 0);
+    const groupProt   = items.reduce((s, m) => s + (m.protein_g || 0), 0);
+    const icon = MEAL_ICONS[type] || '🍽';
+
+    const el = document.createElement('div');
+    el.className = 'meal-group';
+    el.innerHTML = `
+      <div class="meal-group-head">
+        <span class="meal-group-name">${icon} ${type}</span>
+        <span class="meal-group-kcal">${Math.round(groupKcal)} kcal · ${Math.round(groupProt)}g protein</span>
+      </div>
+      <div class="meal-group-body">
+        <div class="meal-col-head">
+          <span>Food</span>
+          <span style="text-align:right">kcal</span>
+          <span style="text-align:right">Protein</span>
+          <span style="text-align:right">Carbs</span>
+          <span style="text-align:right">Fat</span>
+        </div>
+        ${items.map(m => `
+          <div class="meal-row-entry">
+            <span class="meal-row-name">${m.name || '—'}</span>
+            <span class="meal-row-mac">${Math.round(m.kcal || 0)}</span>
+            <span class="meal-row-mac">${Math.round(m.protein_g || 0)}g</span>
+            <span class="meal-row-mac">${Math.round(m.carbs_g || 0)}g</span>
+            <span class="meal-row-mac">${Math.round(m.fat_g || 0)}g</span>
+          </div>`).join('')}
+      </div>
+      <button class="meal-add-btn" onclick="openAddFood('${type}')">+ Add to ${type}</button>
+    `;
+    feed.appendChild(el);
+  }
+}
+
+// ── Water ────────────────────────────────────────────────────
+async function logWater(ml) {
+  await fetch('/api/quick-log/water', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ml })
+  });
+  diary.water_ml += ml;
+  renderMacros();
+  showToast(`+${ml} ml water`);
+}
+
+// ── Targets modal ────────────────────────────────────────────
+function _showModal(id)  { document.getElementById(id).style.display = 'flex'; }
+function _hideModal(id)  { document.getElementById(id).style.display = 'none'; }
+
+async function openTargets() {
+  const t = await fetch('/api/targets').then(r => r.json());
+  document.getElementById('tKcal').value    = t.kcal      || 2500;
+  document.getElementById('tProtein').value = t.protein_g || 180;
+  document.getElementById('tCarbs').value   = t.carbs_g   || 250;
+  document.getElementById('tFat').value     = t.fat_g     || 80;
+  document.getElementById('tWater').value   = t.water_ml  || 2500;
+  _showModal('targetsModal');
+}
+function closeTargets() { _hideModal('targetsModal'); }
+async function saveTargets() {
+  await fetch('/api/targets', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      kcal:      +document.getElementById('tKcal').value,
+      protein_g: +document.getElementById('tProtein').value,
+      carbs_g:   +document.getElementById('tCarbs').value,
+      fat_g:     +document.getElementById('tFat').value,
+      water_ml:  +document.getElementById('tWater').value,
+    })
+  });
+  closeTargets(); showToast('Targets saved'); loadDiary();
+}
+
+// ── Add food modal ────────────────────────────────────────────
+let _selectedFood = null;
+
+function openAddFood(type) {
+  document.getElementById('addMealType').value = type;
+  document.getElementById('foodSearch').value  = '';
+  document.getElementById('foodDropdown').innerHTML = '';
+  document.getElementById('foodDropdown').style.display = 'none';
+  document.getElementById('foodQtyWrap').style.display = 'none';
+  document.getElementById('foodMacroPreview').style.display = 'none';
+  document.getElementById('selectedFoodId').value = '';
+  _selectedFood = null;
+  _showModal('addFoodModal');
+  setTimeout(() => document.getElementById('foodSearch').focus(), 80);
+}
+function closeAddFood() { _hideModal('addFoodModal'); }
+
+let _st;
+async function searchFood() {
+  clearTimeout(_st);
+  const q  = document.getElementById('foodSearch').value.trim();
+  const el = document.getElementById('foodDropdown');
+  if (q.length < 2) { el.style.display = 'none'; return; }
+  _st = setTimeout(async () => {
+    const data = await fetch(`/api/ingredients/search?q=${encodeURIComponent(q)}`).then(r => r.json());
+    el.innerHTML = '';
+    const items = data.length ? data : [{ name: 'No results found', id: null }];
+    items.forEach(item => {
+      const d = document.createElement('div');
+      d.className = 'food-drop-item';
+      const macroStr = item.kcal ? ` — ${item.kcal} kcal · ${item.protein_g || 0}g P` : '';
+      d.innerHTML = `<span>${item.name}${item.brand ? ` <span style="color:var(--c-text-muted);font-size:11.5px;">(${item.brand})</span>` : ''}</span><span style="font-size:11px;color:var(--c-text-muted);">${macroStr}</span>`;
+      if (item.id) d.onclick = () => selectFood(item, el);
+      el.appendChild(d);
+    });
+    el.style.display = 'block';
+  }, 280);
+}
+
+function selectFood(item, dropdownEl) {
+  _selectedFood = item;
+  document.getElementById('selectedFoodId').value = item.id;
+  document.getElementById('foodSearch').value = item.name;
+  document.getElementById('foodQtyWrap').style.display = '';
+  dropdownEl.style.display = 'none';
+  updateMacroPreview();
+}
+
+function updateMacroPreview() {
+  if (!_selectedFood) return;
+  const qty = parseFloat(document.getElementById('foodQty').value) || 100;
+  const factor = qty / 100;
+  const prev = document.getElementById('foodMacroPreview');
+  prev.style.display = '';
+  prev.innerHTML = `Per ${qty}g: ${Math.round((_selectedFood.kcal||0)*factor)} kcal · ${Math.round((_selectedFood.protein_g||0)*factor)}g P · ${Math.round((_selectedFood.carbs_g||0)*factor)}g C · ${Math.round((_selectedFood.fat_g||0)*factor)}g F`;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('foodQty').addEventListener('input', updateMacroPreview);
+});
+
+async function submitFood() {
+  const id  = document.getElementById('selectedFoodId').value;
+  const qty = +document.getElementById('foodQty').value || 100;
+  const mt  = document.getElementById('addMealType').value;
+  if (!id) { showToast('Select a food first', 'error'); return; }
+  const res = await fetch('/api/quick-log/food', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ingredient_id: +id, quantity_g: qty, meal_type: mt })
+  });
+  if (res.ok) {
+    closeAddFood(); showToast('Food logged'); loadDiary();
+  } else {
+    showToast('Error logging food', 'error');
+  }
+}
+</script>
+{% endblock %}

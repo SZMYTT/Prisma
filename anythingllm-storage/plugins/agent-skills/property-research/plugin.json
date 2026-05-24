@@ -1,0 +1,35 @@
+{
+  "hubId": "property-research",
+  "active": true,
+  "name": "Property Research",
+  "version": "1.0.0",
+  "description": "Searches Rightmove and calculates investment yield for UK properties",
+  "author": "SystemOS",
+  "license": "MIT",
+  "examples": [
+    {
+      "prompt": "Research this property: 14 Oak Street, Sheffield S1 2AA, asking £145,000",
+      "call": "{\"address\": \"14 Oak Street Sheffield\", \"asking_price\": 145000}"
+    }
+  ],
+  "entrypoint": {
+    "file": "handler.js",
+    "params": {
+      "address": {
+        "description": "Property address to research",
+        "type": "string",
+        "required": true
+      },
+      "asking_price": {
+        "description": "Asking price in GBP",
+        "type": "number",
+        "required": true
+      },
+      "estimated_rent": {
+        "description": "Estimated monthly rent in GBP",
+        "type": "number",
+        "required": false
+      }
+    }
+  }
+}

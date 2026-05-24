@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Logs — PrismaOS{% endblock %}
+{% block page_title %}System Logs{% endblock %}
+{% block page_subtitle %}<p class="page-subtitle">Live orchestrator output and full task history.</p>{% endblock %}
+
+{% block content %}
+
+{# ── Live Terminal ──────────────────────────────────────────── #}
+<div class="card terminal-card mb-24">
+  <div class="terminal-toolbar">
+    <div class="terminal-dots">
+      <span class="terminal-dot dot-red"></span>
+      <span class="terminal-dot dot-yellow"></span>
+      <span class="terminal-dot dot-green"></span>
+    </div>
+    <span class="terminal-title">prisma-orchestrator — live</span>
+    <div class="terminal-controls">
+      <span id="ws-status" class="terminal-ws-status connecting">connecting…</span>
+      <button class="btn-terminal-clear" onclick="clearTerminal()" title="Clear">⌫ clear</button>
+    </div>
+  </div>
+  <div class="terminal-body" id="terminal-body"></div>
+</div>
+
+{# ── Task History ───────────────────────────────────────────── #}
+<div class="card" style="padding:0; overflow:hidden;">
+  {% if tasks %}
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th></th>
+        <th>Task ID</th>
+        <th>Type</th>
+        <th>Workspace</th>
+        <th>Status</th>
+        <th>User</th>
+        <th>Started</th>
+        <th>Completed</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for t in tasks %}
+      <tr onclick="toggleOutput(this, '{{ t.id }}')" style="cursor:pointer;">
+        <td style="width:4px; padding:0;">
+          <div style="width:4px; height:100%; background-color: {% if t.risk_level == 'financial' %}var(--c-status-fin){% elif t.risk_level == 'public' %}var(--c-status-public){% else %}var(--c-status-internal){% endif %};"></div>
+        </td>
+        <td class="td-mono">{{ t.id[:8] if t.id else '—' }}</td>
+        <td class="td-primary">{{ t.task_type | replace('_',' ') | title }}</td>
+        <td><span class="ws-pill">{{ t.workspace | replace('_',' ') | title }}</span></td>
+        <td><span class="badge badge-{{ t.status }}">{{ t.status | replace('_',' ') }}</span></td>
+        <td style="font-size:13px; color:var(--c-text-muted);">{{ t.user_name }}</td>
+        <td class="td-mono">{{ t.created_at.strftime('%d %b %H:%M') if t.created_at else '—' }}</td>
+        <td class="td-mono">{{ t.completed_at.strftime('%d %b %H:%M') if t.completed_at else '—' }}</td>
+      </tr>
+      {% if t.output %}
+      <tr class="output-row" id="out-{{ t.id }}" style="display:none; background-color:var(--c-input-bg);">
+        <td colspan="8" style="padding:16px 20px;">
+          <pre style="font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--c-text-secondary); white-space:pre-wrap; word-break:break-word; line-height:1.7; max-height:300px; overflow-y:auto;">{{ t.output }}</pre>
+        </td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-state">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
+    <h3>No logs yet</h3>
+    <p>Task history will appear here as tasks are processed.</p>
+  </div>
+  {% endif %}
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // ── Task output toggle ──────────────────────────────────────
+  function toggleOutput(row, taskId) {
+    const outRow = document.getElementById('out-' + taskId);
+    if (outRow) outRow.style.display = outRow.style.display === 'none' ? '' : 'none';
+  }
+
+  // ── Live terminal ───────────────────────────────────────────
+  const terminal = document.getElementById('terminal-body');
+  const wsStatus = document.getElementById('ws-status');
+  let ws = null;
+  let autoScroll = true;
+
+  terminal.addEventListener('scroll', () => {
+    const atBottom = terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 40;
+    autoScroll = atBottom;
+  });
+
+  function appendLine(text) {
+    const line = document.createElement('div');
+    line.className = 'term-line';
+    // Colour-code by level keyword
+    if (/\[ERROR\]|\bERROR\b/.test(text))       line.classList.add('term-error');
+    else if (/\[WARNING\]|\bWARNING\b/.test(text)) line.classList.add('term-warn');
+    else if (/\[INFO\]|\bINFO\b/.test(text))    line.classList.add('term-info');
+    line.textContent = text;
+    terminal.appendChild(line);
+    if (autoScroll) terminal.scrollTop = terminal.scrollHeight;
+    // Keep DOM lean
+    while (terminal.children.length > 600) terminal.removeChild(terminal.firstChild);
+  }
+
+  function clearTerminal() {
+    terminal.innerHTML = '';
+  }
+
+  function setStatus(state) {
+    wsStatus.className = 'terminal-ws-status ' + state;
+    wsStatus.textContent = state === 'live' ? '● live' : state === 'connecting' ? 'connecting…' : '✕ disconnected';
+  }
+
+  function connectWS() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws/logs`);
+
+    ws.onopen  = () => setStatus('live');
+    ws.onclose = () => {
+      setStatus('disconnected');
+      setTimeout(connectWS, 4000);
+    };
+    ws.onerror = () => ws.close();
+    ws.onmessage = (e) => appendLine(e.data);
+  }
+
+  connectWS();
+</script>
+{% endblock %}

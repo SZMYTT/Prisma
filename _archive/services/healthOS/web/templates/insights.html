@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+{% block title %}Insights — HealthOS{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Insights</h1>
+    <p class="page-subtitle">Sleep, training, and recovery trends</p>
+  </div>
+  <div style="display:flex;align-items:center;gap:6px;">
+    <span style="font-size:12px;color:var(--c-text-muted);">Range:</span>
+    <button class="range-btn" data-days="7"  onclick="setRange(this)">7d</button>
+    <button class="range-btn active" data-days="30" onclick="setRange(this)">30d</button>
+    <button class="range-btn" data-days="60" onclick="setRange(this)">60d</button>
+    <button class="range-btn" data-days="90" onclick="setRange(this)">90d</button>
+  </div>
+</div>
+
+<!-- Summary tiles -->
+<div class="stats-row" id="summary-strip">
+  <div class="stat-card">
+    <div class="stat-label">Avg Sleep</div>
+    <div class="stat-value" id="s-sleep">—</div>
+    <div class="stat-unit">hrs / night</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Avg Steps</div>
+    <div class="stat-value" id="s-steps">—</div>
+    <div class="stat-unit">steps / day</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Resting HR</div>
+    <div class="stat-value" id="s-hr">—</div>
+    <div class="stat-unit">bpm</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Workouts</div>
+    <div class="stat-value" id="s-workouts">—</div>
+    <div class="stat-unit" id="s-days-label">in period</div>
+  </div>
+</div>
+
+<!-- Sleep vs Volume dual-axis chart -->
+<div class="card" style="margin-bottom:14px;">
+  <div class="card-title">Sleep Quality vs Training Volume</div>
+  <div class="insights-chart-wrap">
+    <canvas id="insightsChart"></canvas>
+    <div class="chart-empty" id="chart-empty" style="display:none;">
+      No data yet — complete some workouts and sync Fitbit.
+    </div>
+  </div>
+  <div class="chart-legend">
+    <span class="legend-dot" style="background:#BFA880;"></span>Sleep (hrs, left axis) &nbsp;
+    <span class="legend-dot" style="background:#3A6B4A;"></span>Training volume (kg, right axis)
+  </div>
+</div>
+
+<!-- Weight trend chart -->
+<div class="card" style="margin-bottom:14px;">
+  <div class="card-title">Weight Trend</div>
+  <div style="position:relative;height:180px;">
+    <canvas id="weightChart"></canvas>
+    <div class="chart-empty" id="weight-empty" style="display:none;">No weight data in period</div>
+  </div>
+</div>
+
+<!-- Steps chart -->
+<div class="card" style="margin-bottom:14px;">
+  <div class="card-title">Daily Steps</div>
+  <div style="position:relative;height:160px;">
+    <canvas id="stepsChart"></canvas>
+    <div class="chart-empty" id="steps-empty" style="display:none;">No step data in period</div>
+  </div>
+</div>
+
+<!-- Data table -->
+<div class="card">
+  <div class="card-title">Daily Breakdown</div>
+  <div class="insights-table-wrap">
+    <table class="insights-table" id="insights-table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Sleep</th>
+          <th>Steps</th>
+          <th>Volume (kg)</th>
+        </tr>
+      </thead>
+      <tbody id="table-body">
+        <tr><td colspan="4" style="text-align:center;color:var(--c-text-muted);padding:16px;">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let mainChart    = null;
+let weightChart  = null;
+let stepsChart   = null;
+let currentDays  = 30;
+
+// ── Build main chart ──────────────────────────────────────────
+function buildMainChart(labels, sleepData, volumeData) {
+  const ctx = document.getElementById('insightsChart').getContext('2d');
+  const cc  = chartColors();
+  if (mainChart) mainChart.destroy();
+
+  mainChart = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets: [
+      {
+        label: 'Sleep (hrs)', data: sleepData,
+        borderColor: '#BFA880', backgroundColor: 'rgba(191,168,128,0.10)',
+        borderWidth: 2, pointRadius: 3, pointBackgroundColor: '#BFA880',
+        tension: 0.35, fill: true, yAxisID: 'ySleep', spanGaps: true,
+      },
+      {
+        label: 'Volume (kg)', data: volumeData,
+        borderColor: '#3A6B4A', backgroundColor: 'rgba(58,107,74,0.08)',
+        borderWidth: 2, pointRadius: 3, pointBackgroundColor: '#3A6B4A',
+        tension: 0.3, fill: true, yAxisID: 'yVolume',
+      },
+    ]},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => ctx.dataset.yAxisID === 'ySleep'
+              ? ` Sleep: ${ctx.parsed.y ?? '—'} hrs`
+              : ` Volume: ${ctx.parsed.y ?? 0} kg`,
+          },
+        },
+      },
+      scales: {
+        x:       { grid: { color: cc.grid }, ticks: { font: { size: 11 }, color: cc.tick, maxTicksLimit: 10 } },
+        ySleep:  { type: 'linear', position: 'left',  grid: { color: cc.grid },
+                   ticks: { font: { size: 11 }, color: '#BFA880', callback: v => v + 'h' },
+                   title: { display: true, text: 'Sleep', color: '#BFA880', font: { size: 11 } } },
+        yVolume: { type: 'linear', position: 'right', grid: { drawOnChartArea: false },
+                   ticks: { font: { size: 11 }, color: '#3A6B4A', callback: v => v + ' kg' },
+                   title: { display: true, text: 'Volume', color: '#3A6B4A', font: { size: 11 } } },
+      },
+    },
+  });
+}
+
+// ── Build weight chart ────────────────────────────────────────
+async function buildWeightChart(days) {
+  const data  = await fetch(`/api/metrics/history?metric_type=weight&days=${days}`).then(r => r.json());
+  const ctx   = document.getElementById('weightChart').getContext('2d');
+  const emEl  = document.getElementById('weight-empty');
+  const cc    = chartColors();
+
+  if (!data.length) { emEl.style.display = 'flex'; return; }
+  emEl.style.display = 'none';
+
+  const labels = data.map(r => new Date(r.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+  if (weightChart) weightChart.destroy();
+  weightChart = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets: [{ label: 'Weight', data: data.map(r => r.value),
+      borderColor: '#8C7455', backgroundColor: 'rgba(140,116,85,0.10)',
+      borderWidth: 2, pointRadius: 2, tension: 0.35, fill: true }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: cc.grid }, ticks: { font: { size: 10 }, color: cc.tick, maxTicksLimit: 8 } },
+        y: { grid: { color: cc.grid }, ticks: { font: { size: 10 }, color: '#8C7455' } },
+      }
+    }
+  });
+}
+
+// ── Build steps chart ─────────────────────────────────────────
+async function buildStepsChart(days) {
+  const data = await fetch(`/api/metrics/history?metric_type=steps&days=${days}`).then(r => r.json());
+  const ctx  = document.getElementById('stepsChart').getContext('2d');
+  const emEl = document.getElementById('steps-empty');
+  const cc   = chartColors();
+
+  if (!data.length) { emEl.style.display = 'flex'; return; }
+  emEl.style.display = 'none';
+
+  const labels = data.map(r => new Date(r.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+  if (stepsChart) stepsChart.destroy();
+  stepsChart = new Chart(ctx, {
+    type: 'bar',
+    data: { labels, datasets: [{ label: 'Steps', data: data.map(r => r.value),
+      backgroundColor: 'rgba(58,107,74,0.55)', borderColor: '#3A6B4A',
+      borderWidth: 1, borderRadius: 3 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { display: false }, ticks: { font: { size: 10 }, color: cc.tick, maxTicksLimit: 10 } },
+        y: { grid: { color: cc.grid }, ticks: { font: { size: 10 }, color: '#3A6B4A',
+             callback: v => v >= 1000 ? (v / 1000).toFixed(0) + 'k' : v } },
+      }
+    }
+  });
+}
+
+// ── Load insights ─────────────────────────────────────────────
+async function loadInsights(days) {
+  const { chart: rows, summary } = await fetch(`/api/insights/chart?days=${days}`).then(r => r.json());
+
+  document.getElementById('s-sleep').textContent    = summary['sleep_hrs']   ? summary['sleep_hrs'].toFixed(1)   : '—';
+  document.getElementById('s-steps').textContent    = summary['steps']       ? Math.round(summary['steps']).toLocaleString() : '—';
+  document.getElementById('s-hr').textContent       = summary['resting_hr']  ? Math.round(summary['resting_hr']) : '—';
+  document.getElementById('s-days-label').textContent = `in ${days} days`;
+
+  const workoutCount = rows.filter(r => r.volume > 0).length;
+  document.getElementById('s-workouts').textContent = workoutCount || '—';
+
+  const emEl = document.getElementById('chart-empty');
+  if (!rows.length) {
+    emEl.style.display = 'flex';
+    document.getElementById('table-body').innerHTML =
+      '<tr><td colspan="4" style="text-align:center;color:var(--c-text-muted);padding:16px;">No data yet.</td></tr>';
+    return;
+  }
+  emEl.style.display = 'none';
+
+  const labels     = rows.map(r => new Date(r.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+  const sleepData  = rows.map(r => r.sleep);
+  const volumeData = rows.map(r => r.volume);
+
+  buildMainChart(labels, sleepData, volumeData);
+  buildWeightChart(days);
+  buildStepsChart(days);
+
+  // Table
+  const tbody = document.getElementById('table-body');
+  tbody.innerHTML = [...rows].reverse().map(r => {
+    const d = new Date(r.date);
+    return `<tr>
+      <td>${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+      <td>${r.sleep != null ? r.sleep + ' hrs' : '—'}</td>
+      <td>${r.steps != null ? Math.round(r.steps).toLocaleString() : '—'}</td>
+      <td>${r.volume > 0 ? r.volume.toLocaleString() + ' kg' : '—'}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ── Range picker ──────────────────────────────────────────────
+function setRange(btn) {
+  document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  currentDays = parseInt(btn.dataset.days);
+  loadInsights(currentDays);
+}
+
+loadInsights(currentDays);
+</script>
+{% endblock %}

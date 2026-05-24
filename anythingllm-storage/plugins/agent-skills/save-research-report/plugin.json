@@ -1,0 +1,23 @@
+{
+  "hubId": "save-research-report",
+  "active": true,
+  "name": "Save Research Report",
+  "version": "1.0.0",
+  "description": "Saves a structured research report to the SystemOS storage folder",
+  "author": "SystemOS",
+  "license": "MIT",
+  "examples": [
+    {
+      "prompt": "Save this property research as a report",
+      "call": "{\"title\": \"14 Oak Street Sheffield\", \"content\": \"...\", \"type\": \"property\"}"
+    }
+  ],
+  "entrypoint": {
+    "file": "handler.js",
+    "params": {
+      "title": { "type": "string", "required": true },
+      "content": { "type": "string", "required": true },
+      "type": { "type": "string", "required": false, "description": "property / cars / candles / food / general" }
+    }
+  }
+}

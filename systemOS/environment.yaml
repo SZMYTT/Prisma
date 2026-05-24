@@ -1,0 +1,243 @@
+# environment.yaml
+# SystemOS infrastructure manifest.
+# Covers hardware, inference, models, network, and shared services.
+# Updated 2026-05-24 for the new Hermes-Primary & Slim Docker architecture.
+
+meta:
+  system_name: SystemOS
+  version: 0.2.0
+  owner: szmyt
+  last_updated: 2026-05-24
+  timezone: Europe/London
+
+# ============================================================
+# HARDWARE
+# ============================================================
+
+hardware:
+
+  inference_server:
+    name: macbook-pro
+    role: primary_llm_inference
+    os: macOS
+    chip: Apple M1 Max
+    ram_gb: 64
+    storage_gb: 1000
+    status: active
+    always_on: true
+    ollama: true
+    tailscale_hostname: macbook-pro
+    ollama_port: 11434
+    notes: >
+      64GB unified memory supports 70B models comfortably.
+      Runs Ollama only - no other services.
+
+  server:
+    name: lenovo-yoga
+    role: primary_server
+    os: Ubuntu 24.04
+    chip: Intel Core i7
+    ram_gb: 16
+    storage_gb: 512
+    architecture: x86_64
+    status: active
+    always_on: true
+    tailscale_hostname: lenovo-server
+    local_ip: 192.168.4.20
+    project_path: /home/szmyt/server-services
+    hosts:
+      - hermes_agent
+      - mcp_servers
+      - anythingllm
+      - n8n
+      - postgres
+      - searxng
+      - ntfy
+      - gitea
+      - caddy
+      - langfuse
+
+  primary_workstation:
+    name: gaming-pc
+    role: development_access_only
+    os: Windows 11
+    chip: AMD Ryzen 3700X
+    ram_gb: 16
+    gpu: NVIDIA RTX 3060 Ti
+    storage_ssd_gb: 1000
+    storage_hdd_gb: 8000
+    status: active
+    ollama: false
+    uses:
+      - vs_code_development
+      - remote_ssh_to_lenovo
+      - web_ui_access
+
+  mobile:
+    name: pixel-9
+    role: mobile_client
+    os: Android
+    status: active
+    uses:
+      - discord_commands
+      - ntfy_notifications
+      - tailscale_access
+
+# ============================================================
+# NETWORK
+# ============================================================
+
+network:
+  vpn: tailscale
+  lenovo_tailscale_hostname: lenovo-server
+  macbook_tailscale_hostname: macbook-pro
+  status: lenovo_enrolled
+  devices_to_enroll:
+    - macbook-pro
+    - gaming-pc
+    - pixel-9
+
+# ============================================================
+# INFERENCE
+# ============================================================
+
+inference:
+  primary:
+    host: macbook-pro
+    engine: ollama
+    url: http://macbook-pro:11434
+    max_model_size: 70B
+
+# ============================================================
+# MODELS (Active gemma4 Stack)
+# ============================================================
+
+models:
+
+  orchestrator:
+    name: gemma4:31b-it-q8_0
+    host: macbook-pro
+    use: task decomposition, routing, complex reasoning, expert panel architect
+
+  researcher:
+    name: gemma4:31b-it-q8_0
+    host: macbook-pro
+    use: web research, synthesis, long context
+
+  coder:
+    name: nnl-coder:latest
+    host: macbook-pro
+    use: code generation, review, refactoring
+
+  content:
+    name: nnl-agent-gemma:latest
+    host: macbook-pro
+    use: social copy, ad copy, brand voice, content generation
+
+  fast:
+    name: gemma4-fast:latest
+    host: macbook-pro
+    use: instant replies, classification, routing, comms
+
+  finance:
+    name: gemma4:26b
+    host: macbook-pro
+    use: structured output, document analysis, financial reasoning
+
+  precise:
+    name: gemma4:26b
+    host: macbook-pro
+    use: structured data extraction, precise parsing, legal compliance
+
+  auditor:
+    name: gemma4:latest
+    host: macbook-pro
+    use: expert panel auditor - adversarial red-team, flaw detection
+
+  vision:
+    name: llava:13b
+    host: macbook-pro
+    use: image analysis, receipts, property photos, screenshots
+
+  embed:
+    name: nomic-embed-text
+    host: macbook-pro
+    use: semantic embeddings for vector memory
+
+# ============================================================
+# SHARED SERVICES (Docker & Systemd)
+# ============================================================
+
+services:
+
+  postgres:
+    status: running
+    port: 5433
+    container: systemos-postgres
+    db: systemos
+
+  searxng:
+    status: running
+    port: 8080
+    container: systemos-searxng
+
+  ntfy:
+    status: running
+    port: 8002
+    container: systemos-ntfy
+
+  gitea:
+    status: running
+    port: 3001
+    container: systemos-gitea
+    url: http://lenovo-server:3001
+
+  caddy:
+    status: running
+    ports: [80, 443]
+    container: systemos-caddy
+
+  langfuse:
+    status: running
+    port: 3030
+    container: langfuse
+
+  anythingllm:
+    status: running
+    port: 3002
+    container: anythingllm
+    url: http://anythingllm.lenovo-server.tail
+
+  n8n:
+    status: running
+    port: 5678
+    container: systemos-n8n
+    url: http://n8n.lenovo-server.tail
+
+  hermes_dashboard:
+    status: running (systemd user)
+    port: 8090
+    url: http://hermes.lenovo-server.tail
+
+  hermes_gateway:
+    status: running (systemd user)
+    port: 8010
+    platforms: [discord (pending bot token)]
+
+# ============================================================
+# OUTPUT PREFERENCES
+# ============================================================
+
+output:
+  default_format: markdown
+  user_facing:
+    summary_lines: 5
+    include_report_link: true
+  operator_facing:
+    include_tools_called: true
+    include_confidence: true
+    include_sources: true
+    include_token_count: true
+  analytics:
+    enabled: true
+    digest_frequency: weekly

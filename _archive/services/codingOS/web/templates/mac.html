@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mac — CodingOS</title>
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
+    <!-- xterm.js for SSH terminal -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+    <style>
+        .page-body { display: flex; gap: 24px; padding: 32px; overflow: auto; flex: 1; }
+        .panel { background: var(--c-card); border: 1px solid var(--c-card-border); border-radius: 10px; padding: 24px; }
+        .panel h3 { font-family: 'Playfair Display', serif; font-size: 1.1rem; margin-bottom: 16px; color: var(--c-text-primary); }
+        .panel-left { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px; }
+        .panel-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0; }
+
+        .ollama-status { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; font-size: 0.9rem; color: var(--c-text-muted); }
+
+        .model-row {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 10px 12px; border-radius: 6px; margin-bottom: 6px;
+            background: var(--c-canvas); border: 1px solid var(--c-card-border);
+            font-size: 0.9rem;
+        }
+        .model-name { font-family: monospace; color: var(--c-text-primary); font-size: 0.85rem; }
+        .model-size { color: var(--c-text-muted); font-size: 0.8rem; margin-left: 8px; }
+        .model-loaded { color: var(--c-success); font-size: 0.75rem; font-weight: 600; }
+        .model-actions { display: flex; gap: 6px; }
+
+        .btn-sm {
+            padding: 4px 10px; border-radius: 4px; font-size: 0.78rem; font-weight: 500;
+            cursor: pointer; border: 1px solid; transition: all 0.15s;
+        }
+        .btn-load { background: transparent; border-color: var(--c-gold-dark); color: var(--c-gold-dark); }
+        .btn-load:hover { background: var(--c-gold-dark); color: #fff; }
+        .btn-load.loading { opacity: 0.6; pointer-events: none; }
+        .btn-unload { background: transparent; border-color: var(--c-text-muted); color: var(--c-text-muted); }
+        .btn-unload:hover { background: var(--c-error); border-color: var(--c-error); color: #fff; }
+
+        /* SSH terminal */
+        .terminal-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .terminal-toolbar {
+            display: flex; gap: 8px; padding: 12px 0; flex-wrap: wrap; align-items: center;
+            border-bottom: 1px solid var(--c-card-border); margin-bottom: 12px;
+        }
+        .preset-btn {
+            padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 500;
+            cursor: pointer; border: 1px solid var(--c-card-border);
+            background: var(--c-canvas); color: var(--c-text-secondary); transition: all 0.15s;
+        }
+        .preset-btn:hover { background: var(--c-input-bg); border-color: var(--c-gold); }
+        .ssh-status {
+            margin-left: auto; font-size: 0.8rem; color: var(--c-text-muted);
+            display: flex; align-items: center; gap: 6px;
+        }
+        #terminal-container {
+            flex: 1; background: #0d1117; border-radius: 6px; overflow: hidden; min-height: 400px;
+        }
+        .terminal-connect-overlay {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            height: 400px; gap: 16px; color: var(--c-text-muted); font-size: 0.9rem;
+        }
+        .connect-btn {
+            padding: 10px 24px; border-radius: 8px; font-size: 0.95rem; font-weight: 500;
+            cursor: pointer; border: none; background: var(--c-header); color: var(--c-text-on-dark);
+            transition: background 0.2s;
+        }
+        .connect-btn:hover { background: var(--c-hover-dark); }
+        .empty-state { color: var(--c-text-muted); font-size: 0.85rem; text-align: center; padding: 20px; }
+    </style>
+</head>
+<body>
+    <div class="app-layout">
+        <nav class="sidebar">
+            <div class="brand">CodingOS</div>
+            <div class="nav-links">
+                <a href="/">Intelligence Core</a>
+                <a href="/mac" class="active">Mac / Ollama</a>
+                <a href="/logout">Logout</a>
+            </div>
+            <div class="sys-status" id="status-panel">
+                <div class="status-item">
+                    <div class="status-indicator" id="llm-dot"></div>
+                    <span id="llm-text">Ollama: Checking…</span>
+                </div>
+            </div>
+        </nav>
+
+        <main style="flex:1; display:flex; flex-direction:column; overflow:hidden;">
+            <div class="chat-header">
+                <h2>Mac · Ollama Management</h2>
+            </div>
+
+            <div class="page-body">
+                <!-- LEFT: Ollama models -->
+                <div class="panel-left">
+                    <!-- Available models -->
+                    <div class="panel">
+                        <h3>Available Models</h3>
+                        <div class="ollama-status">
+                            <div class="status-indicator" id="ollama-dot"></div>
+                            <span id="ollama-status-text">Checking…</span>
+                            <button class="btn-sm btn-load" style="margin-left:auto" onclick="refreshModels()">↻ Refresh</button>
+                        </div>
+                        <div id="models-list"><div class="empty-state">Loading…</div></div>
+                    </div>
+
+                    <!-- Currently running -->
+                    <div class="panel">
+                        <h3>Currently Loaded</h3>
+                        <div id="running-list"><div class="empty-state">Checking…</div></div>
+                    </div>
+                </div>
+
+                <!-- RIGHT: SSH terminal -->
+                <div class="panel terminal-panel">
+                    <h3>Mac Terminal</h3>
+                    <div class="terminal-toolbar">
+                        <button class="preset-btn" onclick="sendPreset('ollama list')">ollama list</button>
+                        <button class="preset-btn" onclick="sendPreset('ollama ps')">ollama ps</button>
+                        <button class="preset-btn" onclick="sendPreset('ollama run gemma4:26b --keepalive 30m &')">load gemma4:26b</button>
+                        <button class="preset-btn" onclick="sendPreset('ollama run gemma4:31b-it-q8_0 --keepalive 30m &')">load 31b-q8</button>
+                        <button class="preset-btn" onclick="sendPreset('ollama run nnl-coder:latest --keepalive 30m &')">load coder</button>
+                        <button class="preset-btn" onclick="sendPreset('top -bn1 | head -20')">top</button>
+                        <div class="ssh-status">
+                            <div class="status-indicator" id="ssh-dot"></div>
+                            <span id="ssh-status-text">Not connected</span>
+                        </div>
+                    </div>
+                    <div id="terminal-container">
+                        <div class="terminal-connect-overlay" id="connect-overlay">
+                            <div>Connect to <strong>{{ mac_host }}</strong> via SSH</div>
+                            <button class="connect-btn" onclick="connectTerminal()">Connect</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // ── Ollama model management ─────────────────────────────
+        let loadedModels = new Set();
+
+        async function refreshModels() {
+            const [modelsRes, psRes] = await Promise.all([
+                fetch('/api/ollama/models'),
+                fetch('/api/ollama/ps'),
+            ]);
+            const models = await modelsRes.json();
+            const ps = await psRes.json();
+
+            const ollDot = document.getElementById('ollama-dot');
+            const ollText = document.getElementById('ollama-status-text');
+
+            if (models.error || ps.error) {
+                ollDot.className = 'status-indicator offline';
+                ollText.textContent = 'Ollama unreachable';
+                document.getElementById('llm-dot').className = 'status-indicator offline';
+                document.getElementById('llm-text').textContent = 'Ollama: Offline';
+                return;
+            }
+
+            ollDot.className = 'status-indicator online';
+            ollText.textContent = `Ollama online — ${models.models.length} models`;
+            document.getElementById('llm-dot').className = 'status-indicator online';
+            document.getElementById('llm-text').textContent = 'Ollama: Online';
+
+            loadedModels = new Set((ps.models || []).map(m => m.name));
+
+            // Render available models
+            const list = document.getElementById('models-list');
+            if (!models.models.length) {
+                list.innerHTML = '<div class="empty-state">No models found</div>';
+            } else {
+                list.innerHTML = models.models.map(m => {
+                    const sizeMB = Math.round(m.size / 1024 / 1024 / 1024 * 10) / 10;
+                    const isLoaded = loadedModels.has(m.name);
+                    return `
+                    <div class="model-row" id="row-${m.name.replace(/[^a-z0-9]/gi,'_')}">
+                        <div>
+                            <span class="model-name">${m.name}</span>
+                            <span class="model-size">${sizeMB}GB</span>
+                            ${isLoaded ? '<span class="model-loaded"> ● loaded</span>' : ''}
+                        </div>
+                        <div class="model-actions">
+                            ${!isLoaded
+                                ? `<button class="btn-sm btn-load" onclick="loadModel('${m.name}', this)">Load</button>`
+                                : `<button class="btn-sm btn-unload" onclick="unloadModel('${m.name}', this)">Unload</button>`
+                            }
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+
+            // Render running
+            const runList = document.getElementById('running-list');
+            if (!ps.models || !ps.models.length) {
+                runList.innerHTML = '<div class="empty-state">No models loaded</div>';
+            } else {
+                runList.innerHTML = ps.models.map(m => {
+                    const vram = m.size_vram ? Math.round(m.size_vram / 1024/1024/1024 * 10)/10 + ' GB VRAM' : '';
+                    return `<div class="model-row">
+                        <span class="model-name">${m.name}</span>
+                        <span class="model-size">${vram}</span>
+                        <span class="model-loaded">● running</span>
+                    </div>`;
+                }).join('');
+            }
+        }
+
+        async function loadModel(name, btn) {
+            btn.textContent = 'Loading…';
+            btn.classList.add('loading');
+            const res = await fetch('/api/ollama/load', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({model: name}),
+            });
+            await refreshModels();
+        }
+
+        async function unloadModel(name, btn) {
+            btn.textContent = 'Unloading…';
+            await fetch('/api/ollama/unload', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({model: name}),
+            });
+            await refreshModels();
+        }
+
+        refreshModels();
+        setInterval(refreshModels, 15000);
+
+        // ── SSH Terminal (xterm.js) ────────────────────────────
+        let term = null;
+        let fitAddon = null;
+        let sshWs = null;
+
+        function connectTerminal() {
+            document.getElementById('connect-overlay').style.display = 'none';
+
+            term = new Terminal({
+                cursorBlink: true,
+                fontSize: 13,
+                fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+                theme: {
+                    background: '#0d1117',
+                    foreground: '#c9d1d9',
+                    cursor: '#f0f6fc',
+                    selectionBackground: '#3b5998',
+                },
+            });
+            fitAddon = new FitAddon.FitAddon();
+            term.loadAddon(fitAddon);
+            term.open(document.getElementById('terminal-container'));
+            fitAddon.fit();
+
+            const dot = document.getElementById('ssh-dot');
+            const txt = document.getElementById('ssh-status-text');
+
+            sshWs = new WebSocket(`ws://${location.host}/ws/mac-terminal`);
+
+            sshWs.onopen = () => {
+                dot.className = 'status-indicator online';
+                txt.textContent = 'Connected';
+                // Send initial terminal size
+                sshWs.send(JSON.stringify({type: 'resize', cols: term.cols, rows: term.rows}));
+            };
+
+            sshWs.onmessage = (e) => {
+                const data = JSON.parse(e.data);
+                if (data.type === 'output') term.write(data.data);
+                if (data.type === 'error') { term.write(`\r\n\x1b[31m${data.data}\x1b[0m\r\n`); }
+                if (data.type === 'closed') {
+                    term.write('\r\n\x1b[33m[connection closed]\x1b[0m\r\n');
+                    dot.className = 'status-indicator offline';
+                    txt.textContent = 'Disconnected';
+                }
+            };
+
+            sshWs.onclose = () => {
+                dot.className = 'status-indicator offline';
+                txt.textContent = 'Disconnected';
+            };
+
+            term.onData(data => {
+                if (sshWs && sshWs.readyState === WebSocket.OPEN) {
+                    sshWs.send(JSON.stringify({type: 'input', data}));
+                }
+            });
+
+            term.onResize(({cols, rows}) => {
+                if (sshWs && sshWs.readyState === WebSocket.OPEN) {
+                    sshWs.send(JSON.stringify({type: 'resize', cols, rows}));
+                }
+            });
+
+            window.addEventListener('resize', () => fitAddon && fitAddon.fit());
+        }
+
+        function sendPreset(cmd) {
+            if (!term || !sshWs || sshWs.readyState !== WebSocket.OPEN) {
+                alert('Connect the terminal first');
+                return;
+            }
+            sshWs.send(JSON.stringify({type: 'input', data: cmd + '\n'}));
+        }
+    </script>
+</body>
+</html>
