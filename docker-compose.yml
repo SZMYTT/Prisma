@@ -112,6 +112,11 @@ services:
     environment:
       - STORAGE_DIR=/app/server/storage
       - DISABLE_TELEMETRY=true
+      - LLM_PROVIDER=ollama
+      - OLLAMA_BASE_PATH=http://100.76.139.41:11434
+      - OLLAMA_MODEL_PREF=gemma4:latest
+      - OLLAMA_MODEL_TOKEN_LIMIT=8192
+      - EMBEDDING_ENGINE=native
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
