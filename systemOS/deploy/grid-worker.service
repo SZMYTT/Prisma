@@ -1,0 +1,16 @@
+[Unit]
+Description=GTQ Worker Node Daemon
+After=network.target
+
+[Service]
+User=szmyt
+Group=szmyt
+WorkingDirectory=/home/szmyt/server-services/systemOS
+Environment=PYTHONPATH=/home/szmyt/server-services
+EnvironmentFile=/home/szmyt/server-services/systemOS/grid/.env
+ExecStart=/home/szmyt/server-services/.venv/bin/python3 -m systemOS.grid.worker
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
