@@ -1,0 +1,4 @@
+[console_scripts]
+brand-gen = bin.brand_gen_cli:main
+codingos = codingOS.main:main
+overnight-agent = codingOS.overnight:main

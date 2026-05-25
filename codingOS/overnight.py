@@ -24,6 +24,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+import yaml
+
 from rich.live import Live
 from rich.panel import Panel
 from rich.text import Text
@@ -52,6 +54,7 @@ logging.basicConfig(
 )
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+logger = logging.getLogger(__name__)
 
 
 # ── Phase Definitions ─────────────────────────────────────────────────────────
@@ -159,6 +162,42 @@ PHASE_ALIASES = {
     "code": "c", "coder": "c", "developer": "c", "dev": "c", "2": "c",
     "audit": "a", "auditor": "a", "review": "a", "3": "a",
 }
+
+_DEFAULT_PHASES_YML = Path(__file__).parent / "phases.yml"
+
+
+def load_phases(path: Path | None = None) -> dict[str, PhaseSpec]:
+    """Load phase definitions from a YAML file.
+
+    Falls back to the built-in PHASE_CATALOG if the file is missing or invalid.
+    Extends PHASE_ALIASES with any new phase keys found in the YAML.
+    """
+    yml_path = path or _DEFAULT_PHASES_YML
+    if not yml_path.exists():
+        logger.warning("phases.yml not found at %s — using built-in catalog", yml_path)
+        return dict(PHASE_CATALOG)
+
+    try:
+        with yml_path.open() as f:
+            data = yaml.safe_load(f)
+        phases_raw = data.get("phases", {})
+        catalog: dict[str, PhaseSpec] = {}
+        for key, spec in phases_raw.items():
+            catalog[key] = PhaseSpec(
+                key=spec["key"],
+                label=spec["label"],
+                model_attr=spec["model_attr"],
+                description=spec.get("description", ""),
+                prompt_template=spec.get("prompt_template", ""),
+            )
+            # Register any new aliases
+            if key not in PHASE_ALIASES:
+                PHASE_ALIASES[key] = key
+        logger.info("Loaded %d phases from %s", len(catalog), yml_path)
+        return catalog
+    except Exception as exc:
+        logger.error("Failed to load phases.yml (%s) — using built-in catalog", exc)
+        return dict(PHASE_CATALOG)
 
 
 # ── Phase Execution ───────────────────────────────────────────────────────────
@@ -648,8 +687,27 @@ def main():
         help="Auto-approve all shell commands in the Developer phase.",
         action="store_true",
     )
+    parser.add_argument(
+        "--phases",
+        help=(
+            "Path to a custom phases YAML file. Defaults to codingOS/phases.yml. "
+            "Use this to define custom Architect/Developer/Auditor prompts."
+        ),
+        type=str,
+        default=None,
+    )
+
+    try:
+        import argcomplete
+        argcomplete.autocomplete(parser)
+    except ImportError:
+        pass
 
     args = parser.parse_args()
+
+    # Load phase catalog — custom YAML overrides built-in definitions
+    global PHASE_CATALOG
+    PHASE_CATALOG = load_phases(Path(args.phases) if args.phases else None)
 
     workspace_str = args.cwd or os.getcwd()
     workspace_dir = Path(workspace_str).resolve()

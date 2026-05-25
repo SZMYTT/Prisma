@@ -21,6 +21,11 @@ async def main_async():
     parser.add_argument("--tone", required=True, help="Brand voice tone")
     parser.add_argument("--audience", required=True, help="Target audience")
     parser.add_argument("--out", help="Optional file path to export self-contained HTML guidelines")
+    try:
+        import argcomplete
+        argcomplete.autocomplete(parser)
+    except ImportError:
+        pass
     args = parser.parse_args()
 
     # Parse values as a list of trimmed strings
@@ -64,5 +69,9 @@ async def main_async():
         print(f"Execution Error: {e}", file=sys.stderr)
         sys.exit(1)
 
-if __name__ == "__main__":
+def main():
     asyncio.run(main_async())
+
+
+if __name__ == "__main__":
+    main()

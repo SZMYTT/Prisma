@@ -64,6 +64,10 @@ class LLMResult(TypedDict):
     tokens_per_sec: float  # completion tokens / duration in seconds
 
 
+def _local_llm_url() -> str:
+    return os.getenv("LOCAL_LLM_URL") or ""
+
+
 def _ollama_url() -> str:
     """Return the Ollama base URL, falling back to OLLAMA_MAC_URL for prismaOS compat."""
     return (
@@ -74,12 +78,14 @@ def _ollama_url() -> str:
 
 
 def _backend() -> str:
+    if _local_llm_url():
+        return "local_openai"
     if _ollama_url():
         return "ollama"
     if os.getenv("ANTHROPIC_API_KEY"):
         return "anthropic"
     raise RuntimeError(
-        "No LLM backend configured. Set OLLAMA_URL (for local Ollama) or ANTHROPIC_API_KEY."
+        "No LLM backend configured. Set LOCAL_LLM_URL, OLLAMA_URL (for local Ollama) or ANTHROPIC_API_KEY."
     )
 
 
@@ -135,7 +141,10 @@ async def complete_ex(
         messages = [{"role": "system", "content": system}] + messages
 
     t0 = time.monotonic()
-    if backend == "ollama":
+    if backend == "local_openai":
+        result = await _local_openai(messages, max_tokens, model_override=model,
+                                    response_format=response_format)
+    elif backend == "ollama":
         result = await _ollama(messages, max_tokens, model_override=model,
                              response_format=response_format, num_ctx=num_ctx,
                              keep_alive=keep_alive)
@@ -266,6 +275,45 @@ async def complete_stream(
         model=model_name, backend="ollama",
         duration_ms=round(duration_ms, 1), tokens_per_sec=0.0,
     )
+
+async def _local_openai(
+    messages: list[dict],
+    max_tokens: int,
+    model_override: str | None = None,
+    response_format: dict | None = None,
+) -> LLMResult:
+    model = model_override or os.getenv("LOCAL_LLM_MODEL", "custom-model")
+    base_url = _local_llm_url()
+    logger.info("[LLM] local_openai %s — %d messages base=%s", model, len(messages), base_url)
+
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": 0.0,
+    }
+    if response_format:
+        # Standard OpenAI uses response_format object e.g. {"type": "json_object"}
+        payload["response_format"] = response_format
+
+    async with httpx.AsyncClient(timeout=1200.0) as client:
+        resp = await client.post(
+            f"{base_url.rstrip('/')}/chat/completions",
+            json=payload,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+    text = data["choices"][0]["message"]["content"].strip()
+    usage = data.get("usage", {})
+    tokens = {
+        "prompt":     usage.get("prompt_tokens", 0),
+        "completion": usage.get("completion_tokens", 0),
+        "total":      usage.get("total_tokens", 0),
+    }
+    return LLMResult(text=text, tokens=tokens, model=model, backend="local_openai",
+                     duration_ms=0.0, tokens_per_sec=0.0)
+
 
 
 async def _ollama(

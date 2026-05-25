@@ -188,6 +188,15 @@ class CoderAgent:
         # 3. Add core agent instructions
         prompt_parts.append(self.system_instructions)
 
+        # 4. Inject acquired skills if any exist
+        try:
+            from systemOS.agents.skill_builder import format_skills_context, load_skills_sync
+            skills = load_skills_sync()
+            if skills:
+                prompt_parts.append(format_skills_context(skills))
+        except Exception:
+            pass
+
         system_prompt = "\n\n".join(prompt_parts)
         self.messages = [{"role": "system", "content": system_prompt}]
 

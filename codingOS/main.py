@@ -233,17 +233,54 @@ def main():
         help="Auto-approve all shell commands (bypass approval verification prompts).",
         action="store_true",
     )
-    
+    parser.add_argument(
+        "--menu",
+        help="Show interactive mode/model picker before starting.",
+        action="store_true",
+    )
+
+    try:
+        import argcomplete
+        argcomplete.autocomplete(parser)
+    except ImportError:
+        pass
+
     args = parser.parse_args()
-    
+
     # Workspace selection
     workspace_str = args.cwd or os.getcwd()
     workspace_dir = Path(workspace_str).resolve()
-    
+
     if not workspace_dir.exists() or not workspace_dir.is_dir():
         print(f"Error: Target directory does not exist or is not a folder: {workspace_str}")
         sys.exit(1)
-        
+
+    # Mode picker — only when --menu flag is passed
+    if args.menu and not args.oneshot:
+        selection = tui.show_mode_picker()
+        args.model = selection["model"]
+        if selection["mode"] == "overnight":
+            from codingOS import overnight as _overnight
+            task = selection["task"] or ""
+            try:
+                asyncio.run(
+                    _overnight.run_orchestrator(
+                        task=task,
+                        workspace_dir=workspace_dir,
+                        sequence=_overnight.parse_sequence("t,c,a"),
+                        thinker_model="gemma4:26b",
+                        coder_model=args.model,
+                        yolo=args.yolo,
+                        vram_cooldown=20,
+                        max_phases=30,
+                    )
+                )
+            except KeyboardInterrupt:
+                print("\nOvernight session interrupted.")
+            return
+        elif selection["mode"] == "dual":
+            args.dual = True
+
     if args.oneshot:
         try:
             asyncio.run(run_oneshot_mode(args.oneshot, workspace_dir, args.model, args.yolo, args.dual))

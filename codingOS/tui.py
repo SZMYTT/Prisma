@@ -9,6 +9,7 @@ import re
 
 from rich.console import Console
 from rich.panel import Panel
+from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
@@ -53,6 +54,55 @@ def show_help():
     console.print("  [bold cyan]/exit[/bold cyan] or [bold cyan]/quit[/bold cyan]  - Safely terminate agent CLI")
     console.print("  [bold cyan]/help[/bold cyan]                 - Display this help message")
     console.print("  Just type what you'd like the agent to build or fix next!\n")
+
+
+def show_mode_picker(known_models: list[str] | None = None) -> dict:
+    """Interactive startup menu to choose session mode and model.
+
+    Returns a dict with keys: mode ("session"|"overnight"|"dual"), model (str),
+    task (str|None — only set for overnight mode).
+    """
+    _MODES = [
+        ("1", "session",   "⚡ Session",   "Interactive REPL — keep coding turn-by-turn"),
+        ("2", "overnight", "🌙 Overnight",  "Architect → Developer → Auditor pipeline"),
+        ("3", "dual",      "🧠 Dual-Model", "Session with Architect + Coder orchestration"),
+    ]
+    _DEFAULT_MODELS = ["nnl-coder:latest", "gemma4:26b", "qwen2.5-coder:32b", "claude-sonnet-4-6"]
+    model_choices = list(dict.fromkeys((known_models or []) + _DEFAULT_MODELS))
+
+    console.print()
+    console.print(Rule("[bold purple]codingOS Mode Picker[/bold purple]", style="purple"))
+    console.print()
+
+    table = Table(show_header=True, header_style="bold cyan", box=SIMPLE_HEAD, padding=(0, 2))
+    table.add_column("#", style="bold yellow", width=3)
+    table.add_column("Mode", style="bold white", width=16)
+    table.add_column("Description", style="grey82")
+    for key, _id, label, desc in _MODES:
+        table.add_row(key, label, desc)
+    console.print(table)
+    console.print()
+
+    mode_key = Prompt.ask(
+        "  [bold cyan]Mode[/bold cyan]",
+        choices=["1", "2", "3"],
+        default="1",
+    )
+    mode = next(m[1] for m in _MODES if m[0] == mode_key)
+
+    console.print(f"\n  [grey46]Available models:[/grey46] {', '.join(model_choices[:4])}")
+    model = Prompt.ask(
+        "  [bold cyan]Model[/bold cyan]",
+        default=model_choices[0],
+    )
+
+    task = None
+    if mode == "overnight":
+        console.print()
+        task = Prompt.ask("  [bold cyan]Task[/bold cyan] (describe what to build)")
+
+    console.print()
+    return {"mode": mode, "model": model, "task": task}
 
 
 def print_user_prompt() -> str:

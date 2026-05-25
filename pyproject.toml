@@ -1,0 +1,30 @@
+[project]
+name = "server-services"
+version = "0.1.0"
+description = "NNL server-services ecosystem — codingOS, researchOS, systemOS"
+requires-python = ">=3.11"
+dependencies = [
+    "rich>=13.0.0",
+    "pyyaml>=6.0",
+    "argcomplete>=3.0",
+]
+
+[project.scripts]
+codingos       = "codingOS.main:main"
+overnight-agent = "codingOS.overnight:main"
+brand-gen       = "bin.brand_gen_cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["codingOS*", "systemOS*", "bin*"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+# Shell completion setup (run once after pip install -e .):
+#   activate-global-python-argcomplete --user
+# Or add to ~/.bashrc / ~/.zshrc:
+#   eval "$(register-python-argcomplete codingos)"
+#   eval "$(register-python-argcomplete overnight-agent)"
+#   eval "$(register-python-argcomplete brand-gen)"
