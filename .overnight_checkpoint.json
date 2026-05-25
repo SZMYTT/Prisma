@@ -1,0 +1,17 @@
+{
+  "task": "Build a complete BrandOS service inside systemOS/services/brand_guidelines/ that generates structured brand identity guidelines from a short business brief. The service must expose a FastAPI router (brand_guidelines_router.py) with endpoints: POST /brand/generate \u2014 accepts a BrandBrief (name, industry, values[], tone, audience), runs an LLM pipeline to produce a BrandKit (logo concepts, color palette with hex+usage rules, typography stack with font pairings, voice & tone guidelines, do/don't rules, tagline variants). GET /brand/{brand_id} \u2014 retrieves a previously generated kit from SQLite via prisma-style async ORM. POST /brand/{brand_id}/export \u2014 renders the full kit as a self-contained HTML guidelines page (inspired by Anthropic/Stripe/Linear style: dark mode, side nav, color swatches, font previews, copy examples, do/dont cards). Implement: 1. Pydantic models in models.py (BrandBrief, ColorToken, TypographySpec, VoiceRule, BrandKit). 2. LLM pipeline in pipeline.py using systemOS/llm.py complete_ex() \u2014    one structured JSON call per section (colors, fonts, voice, taglines) with retry on parse failure. 3. SQLite persistence in store.py with aiosqlite \u2014 save/load full BrandKit as JSON blob,    index by brand_id (uuid4) and created_at. 4. HTML export in exporter.py \u2014 a Jinja2 template that produces a full single-file HTML page    with embedded CSS: linear gradient hero, color swatch grid, font stack previews,    do/dont two-column cards, downloadable JSON button. Make it look stunning, premium dark-mode. 5. A CLI entrypoint bin/brand-gen that accepts --name --industry --values --tone --audience    and prints/saves the result. 6. Full pytest suite in tests/systemOS/services/test_brand_guidelines.py covering    every model, the pipeline (mocked LLM), store CRUD, and the HTML export output.",
+  "sequence": [
+    "t",
+    "c",
+    "a",
+    "t",
+    "c",
+    "a"
+  ],
+  "thinker_model": "gemma4:26b",
+  "coder_model": "gemma4:26b",
+  "yolo": true,
+  "max_phases": 30,
+  "completed_phases": 12,
+  "saved_at": "2026-05-25T00:06:00.292253"
+}

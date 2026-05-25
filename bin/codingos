@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# codingOS Launcher Wrapper Script
+# Symlink or run this to execute the local coding agent CLI from any path.
+
+WORKSPACE_DIR="/home/szmyt/server-services"
+PYTHON_BIN="$WORKSPACE_DIR/.venv/bin/python"
+CORE_SCRIPT="$WORKSPACE_DIR/codingOS/main.py"
+
+if [ -f "$PYTHON_BIN" ]; then
+    exec "$PYTHON_BIN" "$CORE_SCRIPT" "$@"
+else
+    # Fallback to standard python3 if .venv is not yet set up
+    exec python3 "$CORE_SCRIPT" "$@"
+fi

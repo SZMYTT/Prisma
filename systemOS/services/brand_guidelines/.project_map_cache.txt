@@ -1,0 +1,33 @@
+# Project map: brand_guidelines
+# Generated: 2026-05-25 01:10
+
+## Structure
+brand_guidelines/
+├── systemOS
+│   └── services
+│       └── brand_guidelines
+│           ├── architecture_plan.md
+│           ├── models.py
+│           └── store.py
+├── .overnight_checkpoint.json
+├── .project_map_cache.txt
+├── .project_map_hash.txt
+├── __init__.py
+├── architecture_plan.md
+├── brand_guidelines_router.py
+├── exporter.py
+├── models.py
+├── pipeline.py
+└── store.py
+
+## Files
+  __init__.py
+  architecture_plan.md
+  brand_guidelines_router.py
+  exporter.py
+  models.py
+  pipeline.py
+  store.py
+  systemOS/services/brand_guidelines/architecture_plan.md
+  systemOS/services/brand_guidelines/models.py
+  systemOS/services/brand_guidelines/store.py

@@ -1,0 +1,235 @@
+# Project map: server-services
+# Generated: 2026-05-25 00:04
+
+## Structure
+server-services/
+├── .claude
+│   ├── projects
+│   │   └── -home-szmyt-server-services
+│   │       └── memory
+│   └── settings.local.json
+├── _archive
+│   ├── 2026-05-24
+│   │   ├── home
+│   │   │   └── szmyt
+│   │   ├── systemd-system-before.txt
+│   │   └── systemd-user-before.txt
+│   ├── data-dumps
+│   │   ├── anythingllm-storage-2026-05-24.tar.gz
+│   │   ├── health-schema-2026-05-24.dump
+│   │   └── health-schema-2026-05-24.sql
+│   ├── docker
+│   ├── hermes
+│   │   └── dot-hermes-2026-05-24.tar.gz
+│   ├── services
+│   │   ├── codingOS
+│   │   │   ├── db
+│   │   │   ├── web
+│   │   │   ├── .env
+│   │   │   ├── CLAUDE.md
+│   │   │   ├── dashboard.log
+│   │   │   ├── db.py
+│   │   │   └── main.py
+│   │   ├── healthOS
+│   │   │   ├── agents
+│   │   │   ├── android
+│   │   │   ├── config
+│   │   │   ├── db
+│   │   │   ├── mcp
+│   │   │   ├── scripts
+│   │   │   ├── services
+│   │   │   ├── web
+│   │   │   ├── .env
+│   │   │   ├── .env.example
+│   │   │   ├── __init__.py
+│   │   │   ├── backfill.log
+│   │   │   ├── db.py
+│   │   │   ├── healthos.log
+│   │   │   ├── import_apple.log
+│   │   │   ├── main.py
+│   │   │   ├── README.md
+│   │   │   └── requirements.txt
+│   │   ├── nnlos
+│   │   │   ├── agents
+│   │   │   ├── config
+│   │   │   ├── db
+│   │   │   ├── deploy
+│   │   │   ├── mcp
+│   │   │   ├── services
+│   │   │   ├── web
+│   │   │   ├── .env
+│   │   │   ├── .env.example
+│   │   │   ├── __init__.py
+│   │   │   ├── ARCHITECTURE.md
+│   │   │   ├── CLAUDE.md
+│   │   │   ├── db.py
+│   │   │   ├── nnlos.log
+│   │   │   ├── PHASES.md
+│   │   │   ├── README.md
+│   │   │   ├── requirements.txt
+│   │   │   └── wake_models.sh
+│   │   ├── prismaOS
+│   │   │   ├── .claude
+│   │   │   ├── agents
+│   │   │   ├── bot
+│   │   │   ├── config
+│   │   │   ├── db
+│   │   │   ├── deploy
+│   │   │   ├── mcp
+│   │   │   ├── modules
+│   │   │   ├── scripts
+│   │   │   ├── services
+│   │   │   ├── sops
+│   │   │   ├── web_ui
+│   │   │   ├── workspaces
+│   │   │   ├── .env
+│   │   │   ├── .env.example
+│   │   │   ├── .gitignore
+│   │   │   ├── AGENTS.md
+│   │   │   ├── docker-compose.yml
+│   │   │   ├── Dockerfile
+│   │   │   ├── environment.yaml
+│   │   │   ├── FUTURE_IDEAS.md
+│   │   │   ├── PHASE5_IMPLEMENTATION.md
+│   │   │   ├── profile.md
+│   │   │   ├── README.md
+│   │   │   └── requirements.txt
+│   │   ├── researchOS
+│   │   │   ├── agents
+│   │   │   ├── bin
+│   │   │   ├── config
+│   │   │   ├── context
+│   │   │   ├── db
+│   │   │   ├── deploy
+│   │   │   ├── mcp
+│   │   │   ├── research
+│   │   │   ├── scripts
+│   │   │   ├── services
+│   │   │   ├── sops
+│   │   │   ├── web
+│   │   │   ├── .env
+│   │   │   ├── .env.example
+│   │   │   ├── =0.1.0
+│   │   │   ├── =0.4.0
+│   │   │   ├── =1.0.0
+│   │   │   ├── =2.0.0
+│   │   │   ├── __init__.py
+│   │   │   ├── CLAUDE.md
+│   │   │   ├── dashboard.log
+│   │   │   ├── db.py
+│   │   │   ├── llm.py
+│   │   │   ├── main.py
+│   │   │   ├── PHASES.md
+│   │   │   ├── README.md
+│   │   │   └── requirements.txt
+│   │   └── vendorOS
+│   │       ├── reports
+│   │       ├── scrapers
+│   │       ├── services
+│   │       ├── sheets
+│   │       ├── .env.example
+│   │       ├── __init__.py
+│   │       ├── CLAUDE.md
+│   │       ├── PHASES.md
+│   │       ├── README.md
+│   │       └── requirements.txt
+│   ├── systemOS-replaced
+│   │   ├── agents
+│   │   │   ├── __init__.py
+│   │   │   ├── architect.py
+│   │   │   ├── coder.py
+│   │   │   ├── comms.py
+│   │   │   ├── content.py
+│   │   │   ├── generic.py
+│   │   │   ├── mapmaker.py
+│   │   │   ├── researcher.py
+│   │   │   └── skill_builder.py
+│   │   ├── bin
+│   │   │   ├── __init__.py
+│   │   │   ├── coder.py
+│   │   │   ├── scaffold.py
+│   │   │   └── setup_rag.py
+│   │   ├── services
+│   │   │   ├── __init__.py
+│   │   │   ├── checkpointer.py
+│   │   │   ├── expert_panel.py
+│   │   │   ├── orchestrator.py
+│   │   │   ├── preference_tracker.py
+│   │   │   ├── queue.py
+│   │   │   ├── retry.py
+│   │   │   ├── router.py
+│   │   │   ├── scheduler.py
+│   │   │   ├── shadow_storage.py
+│   │   │   ├── sop_assembler.py
+│   │   │   ├── system_operator.py
+│   │   │   └── token_tracker.py
+│   │   ├── sops
+│   │   │   ├── modules
+│   │   │   ├── personas
+│   │   │   ├── system
+│   │   │   └── workspaces
+│   │   └── web
+│   │       ├── static
+│   │       ├── templates
+│   │       ├── __init__.py
+│   │       └── auth.py
+│   ├── hermes-gateway.service
+│   ├── start_all.sh
+│   ├── test_mapmaker.py
+│   └── test_ollama.py
+├── anything-llm
+│   ├── .devcontainer
+│   │   ├── devcontainer.json
+│   │   └── README.md
+│   ├── .github
+│   │   ├── ISSUE_TEMPLATE
+│   │   │   ├── 01_bug.yml
+│   │   │   ├── 02_feature.yml
+│   │   │   ├── 03_documentation.yml
+│   │   │   └── config.yml
+│   │   ├── workflows
+│   │   │   ├── build-and-push-image-semver.yaml
+│   │   │   ├── build-and-push-image.yaml
+│   │   │   ├── build-qa-tag.yaml
+│   │   │   ├── check-package-versions.yaml
+│   │   │   ├── check-translations.yaml
+│   │   │   ├── cleanup-qa-tag.yaml
+│   │   │   ├── lint.yaml
+│   │   │   ├── run-tests.yaml
+│   │   │   └── sponsors.yaml
+│   │   └── FUNDING.yml
+│   ├── .vscode
+│   │   ├── launch.json
+│   │   ├── settings.json
+│   │   └── tasks.json
+│   ├── browser-extension
+│   ├── cloud-deployments
+│   │   ├── aws
+│   │   │   └── cloudformation
+│   │   ├── digitalocean
+│   │   │   └── terraform
+│   │   ├── gcp
+│   │   │   └── deployment
+│   │   ├── helm
+│   │   │   └── charts
+│   │   ├── huggingface-spaces
+│   │   │   └── Dockerfile
+│   │   ├── k8
+│   │   │   └── manifest.yaml
+│   │   └── openshift
+│   │       ├── docker-entrypoint.sh
+│   │       ├── Dockerfile
+│   │       └── README.md
+│   ├── collector
+│   │   ├── __tests__
+│   │   │   └── utils
+│   │   ├── extensions
+│   │   │   ├── resync
+│   │   │   └── index.js
+│   │   ├── hotdir
+│   │   │   └── __HOTDIR__.md
+│   │   ├── middleware
+│   │   │   ├── httpLogger.js
+│   │   │   ├── setDataSigner.js
+│   │   │   └── verifyIntegr
+... (map truncated)

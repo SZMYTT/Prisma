@@ -1,0 +1,38 @@
+# promptfooconfig.yaml
+# codingOS Coder Agent Regression Testing Matrix
+# Run evaluations with: npx promptfoo eval
+
+description: "codingOS Core Agent Regression Tests"
+
+prompts:
+  - "Write code for the following task: {{user_query}}"
+
+providers:
+  # Route test queries through our custom Python execution bridge
+  - id: "file://systemOS/agents/coder_eval_provider.py"
+    label: "gemma4-local"
+    config:
+      model: "gemma4:31b-it-q8_0"
+
+tests:
+  - description: "Async Consumer Queue"
+    vars:
+      user_query: "Create an async loop reading from a queue"
+    assert:
+      - type: contains
+        value: "async def"
+      - type: contains
+        value: "await"
+      - type: contains
+        value: "get()"
+  
+  - description: "Basic API Endpoint"
+    vars:
+      user_query: "Write a minimal FastAPI GET route"
+    assert:
+      - type: contains
+        value: "@app.get"
+      - type: contains
+        value: "FastAPI"
+      - type: contains
+        value: "def"

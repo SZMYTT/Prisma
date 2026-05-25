@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# BrandOS CLI Launcher Wrapper Script
+# Executes the python CLI using the virtualenv python interpreter.
+
+WORKSPACE_DIR="/home/szmyt/server-services"
+PYTHON_BIN="$WORKSPACE_DIR/.venv/bin/python"
+CORE_SCRIPT="$WORKSPACE_DIR/bin/brand_gen_cli.py"
+
+if [ -f "$PYTHON_BIN" ]; then
+    exec "$PYTHON_BIN" "$CORE_SCRIPT" "$@"
+else
+    # Fallback to standard python3 if .venv is not set up
+    exec python3 "$CORE_SCRIPT" "$@"
+fi
