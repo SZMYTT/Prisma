@@ -40,4 +40,9 @@ HealthOSApp/DerivedData/
 *.pem
 anythingllm-storage/
 
+# Credentials and keys
+*service_account.json
+*credentials.json
+
+
 
