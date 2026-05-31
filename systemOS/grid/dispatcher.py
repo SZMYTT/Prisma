@@ -1,5 +1,6 @@
 # systemOS/grid/dispatcher.py
 import asyncio
+import collections
 import logging
 import os
 import datetime
@@ -9,6 +10,9 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 logger = logging.getLogger(__name__)
 BURST_THRESHOLD = int(os.getenv("GTQ_BURST_THRESHOLD", "25"))
 BURST_HW_REQS   = {"gpu_diffusion"}
+
+# In-memory override counter; rollup_grid_analytics reads and resets it each hour.
+_daily_burst_overrides: dict[str, int] = collections.defaultdict(int)
 
 
 async def check_burst_conditions(pool: asyncpg.Pool) -> None:
@@ -27,6 +31,7 @@ async def check_burst_conditions(pool: asyncpg.Pool) -> None:
                         "SELECT pg_notify('override_channel', $1)",
                         f"GLOBAL_BATCH_OVERRIDE:{row['hardware_req']}",
                     )
+                    _daily_burst_overrides[row["hardware_req"]] += 1
     except Exception as e:
         logger.error("[GTQ] Burst checking job failed: %s", e)
 
@@ -95,24 +100,24 @@ async def rollup_grid_analytics(pool: asyncpg.Pool) -> None:
                 today,
             )
             for row in rows:
+                burst_count = _daily_burst_overrides.get(row["hardware_req"], 0)
                 await conn.execute(
                     """
                     INSERT INTO grid.grid_analytics
-                        (period_start, period_end, hardware_req, tasks_completed, tasks_failed, avg_duration_ms)
-                    VALUES ($1, $1, $2, $3, $4, $5)
+                        (period_start, period_end, hardware_req, tasks_completed, tasks_failed, avg_duration_ms, burst_overrides)
+                    VALUES ($1, $1, $2, $3, $4, $5, $6)
                     ON CONFLICT (period_start, hardware_req) DO UPDATE SET
                         tasks_completed = EXCLUDED.tasks_completed,
                         tasks_failed    = EXCLUDED.tasks_failed,
                         avg_duration_ms = EXCLUDED.avg_duration_ms,
+                        burst_overrides = grid.grid_analytics.burst_overrides + EXCLUDED.burst_overrides,
                         updated_at      = NOW()
                     """,
-                    today, row["hardware_req"], row["completed"], row["failed"], row["avg_ms"],
+                    today, row["hardware_req"], row["completed"], row["failed"], row["avg_ms"], burst_count,
                 )
-                
+
                 # Bridge to existing workspace_analytics table (schema_core.sql)
                 module_key = f"grid:{row['hardware_req']}"
-                
-                # Check if workspace_analytics exists first
                 table_exists = await conn.fetchval(
                     "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'workspace_analytics')"
                 )
@@ -131,6 +136,8 @@ async def rollup_grid_analytics(pool: asyncpg.Pool) -> None:
                         """,
                         today, row["completed"], row["failed"], module_key, row["avg_ms"],
                     )
+            # Reset after persisting — avoids double-counting on next rollup
+            _daily_burst_overrides.clear()
     except Exception as e:
         logger.error("[GTQ] Analytics rollup job failed: %s", e)
 

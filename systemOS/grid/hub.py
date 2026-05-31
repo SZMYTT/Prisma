@@ -7,9 +7,12 @@ from uuid import UUID
 from typing import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from systemOS.grid import db
@@ -129,12 +132,82 @@ async def enqueue_task(req: EnqueueRequest, conn=Depends(db.get_db_conn)):
     return {"task_id": str(row["id"]), "deduplicated": False, "status": "PENDING"}
 
 
+@app.get("/api/tasks/list")
+async def list_tasks(
+    status:       str  | None = None,
+    hardware_req: str  | None = None,
+    project_id:   UUID | None = None,
+    limit:        int         = 100,
+    offset:       int         = 0,
+    conn=Depends(db.get_db_conn),
+):
+    conditions: list[str] = []
+    params: list = []
+    p = 1
+    if status:
+        conditions.append(f"status = ${p}::grid.task_status")
+        params.append(status); p += 1
+    if hardware_req:
+        conditions.append(f"hardware_req = ${p}")
+        params.append(hardware_req); p += 1
+    if project_id:
+        conditions.append(f"project_id = ${p}")
+        params.append(project_id); p += 1
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    params.extend([limit, offset])
+    rows = await conn.fetch(
+        f"SELECT * FROM grid.grid_tasks {where} "
+        f"ORDER BY priority DESC, created_at DESC LIMIT ${p} OFFSET ${p+1}",
+        *params,
+    )
+    res = []
+    for r in rows:
+        d = dict(r)
+        # Parse JSONB fields if they are returned as string representations by asyncpg
+        if isinstance(d.get("payload"), str):
+            try:
+                d["payload"] = json.loads(d["payload"])
+            except Exception:
+                pass
+        if isinstance(d.get("results"), str):
+            try:
+                d["results"] = json.loads(d["results"])
+            except Exception:
+                pass
+        res.append(d)
+    return res
+
+
+@app.post("/api/tasks/{task_id}/bump", status_code=200)
+async def bump_task_priority(task_id: UUID, conn=Depends(db.get_db_conn)):
+    """Increase a PENDING task's priority by 10 (capped at 100)."""
+    result = await conn.execute(
+        "UPDATE grid.grid_tasks SET priority = LEAST(priority + 10, 100) "
+        "WHERE id = $1 AND status = 'PENDING'::grid.task_status",
+        task_id,
+    )
+    if result == "UPDATE 0":
+        raise HTTPException(404, "Task not found or not in PENDING state")
+    return {"ok": True}
+
+
 @app.get("/api/tasks/{task_id}")
 async def get_task(task_id: UUID, conn=Depends(db.get_db_conn)):
     row = await conn.fetchrow("SELECT * FROM grid.grid_tasks WHERE id = $1", task_id)
     if not row:
         raise HTTPException(404, "Task not found")
-    return dict(row)
+    d = dict(row)
+    if isinstance(d.get("payload"), str):
+        try:
+            d["payload"] = json.loads(d["payload"])
+        except Exception:
+            pass
+    if isinstance(d.get("results"), str):
+        try:
+            d["results"] = json.loads(d["results"])
+        except Exception:
+            pass
+    return d
 
 
 @app.get("/api/tasks/{task_id}/deps")
@@ -172,7 +245,16 @@ async def node_ping(req: NodePingRequest, conn=Depends(db.get_db_conn)):
 @app.get("/api/nodes/")
 async def list_nodes(conn=Depends(db.get_db_conn)):
     rows = await conn.fetch("SELECT * FROM grid.nodes ORDER BY last_ping DESC")
-    return [dict(r) for r in rows]
+    res = []
+    for r in rows:
+        d = dict(r)
+        if isinstance(d.get("capabilities"), str):
+            try:
+                d["capabilities"] = json.loads(d["capabilities"])
+            except Exception:
+                pass
+        res.append(d)
+    return res
 
 
 @app.get("/api/queue/depth")
@@ -200,3 +282,18 @@ async def stream_events():
             raise
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+# ── Serve React UI (catch-all — must be last so /api/* routes win) ────────────
+
+_dist = Path(__file__).parent.parent / "grid-ui" / "dist"
+
+if _dist.exists():
+    app.mount("/assets", StaticFiles(directory=str(_dist / "assets")), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        file = _dist / full_path
+        if file.exists() and file.is_file():
+            return FileResponse(str(file))
+        return FileResponse(str(_dist / "index.html"))

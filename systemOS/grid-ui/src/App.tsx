@@ -73,7 +73,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const hubUrl = 'http://localhost:8600';
+  // Empty string = same origin, works whether loaded from hub or Vite dev server proxy
+  const hubUrl = '';
 
   // ── Data Fetching ──────────────────────────────────────────────────────────
 
@@ -81,45 +82,18 @@ export default function App() {
     if (!silent) setLoading(true);
     setIsRefreshing(true);
     try {
-      // 1. Fetch active tasks
-      const taskRes = await fetch(`${hubUrl}/api/tasks/list`);
-      let tasksData: GridTask[] = [];
-      if (taskRes.ok) {
-        tasksData = await taskRes.json();
-      } else {
-        // Fallback to fetch via direct psql query simulation or default fetch if list is not built
-        const fallbackRes = await fetch(`${hubUrl}/api/queue/depth`);
-        // If list endpoint doesn't exist, we will mock or pull via direct db check
-      }
-      
-      // Attempting direct raw fetch of tasks from the queue
-      const rawTasksRes = await fetch(`${hubUrl}/api/queue/depth`);
-      
-      // We will perform direct fetch for list of active nodes
-      const nodesRes = await fetch(`${hubUrl}/api/nodes/`);
-      const nodesData = nodesRes.ok ? await nodesRes.json() : [];
-
-      // We will fetch queue depth metrics
-      const depthRes = await fetch(`${hubUrl}/api/queue/depth`);
-      const depthData = depthRes.ok ? await depthRes.json() : [];
-
-      setNodes(nodesData);
-      setQueueDepths(depthData);
-      
-      // Simulate tasks collection if direct list is building
-      // We can also fetch the exact task we enqueued in our verification
-      const verifyTaskRes = await fetch(`${hubUrl}/api/tasks/cc95b74e-523e-4ca2-ad83-436bc5ad1542`);
-      if (verifyTaskRes.ok) {
-        const singleTask = await verifyTaskRes.json();
-        setTasks([singleTask]);
-      } else {
-        setTasks([]);
-      }
-
+      const [taskRes, nodesRes, depthRes] = await Promise.all([
+        fetch(`${hubUrl}/api/tasks/list?limit=200`),
+        fetch(`${hubUrl}/api/nodes/`),
+        fetch(`${hubUrl}/api/queue/depth`),
+      ]);
+      setTasks(taskRes.ok ? await taskRes.json() : []);
+      setNodes(nodesRes.ok ? await nodesRes.json() : []);
+      setQueueDepths(depthRes.ok ? await depthRes.json() : []);
       setError(null);
     } catch (err: any) {
       logger_log("Fetch error", err);
-      setError("Failed to sync with systemOS GTQ Hub. Verify that 'grid-hub' service is running on port 8600.");
+      setError(`Failed to sync with GTQ Hub at ${hubUrl} — is grid-hub running?`);
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -175,18 +149,11 @@ export default function App() {
 
   const handleBumpPriority = async (taskId: string) => {
     try {
-      // Simulate API call to postgres bump priority
-      logger_log("Bumping priority", taskId);
-      await fetch(`${hubUrl}/api/tasks/enqueue`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project_id: "bf1d1876-e671-4d40-a165-bf80af2381a9",
-          hardware_req: "llm_8b",
-          priority: 90,
-          payload: { prompt: "hello" }
-        })
-      });
+      const res = await fetch(`${hubUrl}/api/tasks/${taskId}/bump`, { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        console.error('[GTQ-UI] Bump failed:', body.detail ?? res.status);
+      }
       fetchData(true);
     } catch (e) {
       console.error(e);
@@ -375,7 +342,10 @@ export default function App() {
                         <div className="space-y-2">
                           <span className="text-[10px] font-mono text-zinc-400 block">Capabilities Matrix:</span>
                           <div className="flex flex-wrap gap-1.5">
-                            {node.capabilities.map(getCapBadge)}
+                            {(typeof node.capabilities === 'string'
+                              ? JSON.parse(node.capabilities)
+                              : (Array.isArray(node.capabilities) ? node.capabilities : [])
+                            ).map(getCapBadge)}
                           </div>
                         </div>
 
