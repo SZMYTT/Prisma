@@ -20,6 +20,25 @@ CREATE TABLE IF NOT EXISTS grid.projects (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS grid.categories (
+    category          VARCHAR(50) PRIMARY KEY,
+    system_prompt     TEXT NOT NULL,
+    affinity_hardware VARCHAR(50) NOT NULL,
+    max_retries       INT DEFAULT 3,
+    updated_at        TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Insert default category settings if they do not exist
+INSERT INTO grid.categories (category, system_prompt, affinity_hardware, max_retries)
+VALUES
+    ('reasoning', 'You are a highly advanced reasoning and problem-solving assistant. Think step-by-step and provide deep logical analysis.', 'llm_31b', 3),
+    ('coding', 'You are an elite software engineering agent. Write clean, optimal, well-documented code adhering to the best practices and security standards.', 'llm_code_32b', 3),
+    ('image_gen', 'You are a creative text-to-image prompt optimization model. Translate raw concepts into highly descriptive, detailed styling prompts for diffusion pipelines.', 'gpu_diffusion', 3),
+    ('creative_copy', 'You are a professional copywriter and brand voice specialist. Generate engaging, highly converting marketing copy and social media content.', 'llm_26b', 3),
+    ('hermes_agent', 'You are a fully autonomous task agent operating inside a secure distributed environment. Analyze goals, decompose tasks, invoke system tools, and verify completions.', 'llm_31b', 3),
+    ('web_designer', 'You are an expert React/TypeScript UI developer. Generate polished, production-ready single-page components using Tailwind and Forest Cream CSS variables. Output clean, type-safe TSX only.', 'llm_code_32b', 3)
+ON CONFLICT (category) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS grid.nodes (
     id             VARCHAR(100) PRIMARY KEY,
     ollama_url     TEXT NOT NULL DEFAULT 'http://localhost:11434',
@@ -70,6 +89,27 @@ CREATE INDEX IF NOT EXISTS idx_grid_tasks_claim
 -- DAG dependency walks index
 CREATE INDEX IF NOT EXISTS idx_grid_tasks_deps
     ON grid.grid_tasks USING GIN (dependencies);
+
+-- Plan Dev: AI-assisted multi-stage implementation planning
+CREATE TABLE IF NOT EXISTS grid.plans (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title           TEXT,
+    raw_prompt      TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'drafting',
+    task_type       TEXT,
+    clarifications  JSONB NOT NULL DEFAULT '[]',
+    phases          JSONB NOT NULL DEFAULT '[]',
+    metadata        JSONB NOT NULL DEFAULT '{}',
+    project_id      UUID REFERENCES grid.projects(id) ON DELETE SET NULL,
+    queued_task_ids JSONB NOT NULL DEFAULT '[]',
+    created_at      TIMESTAMPTZ DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS grid_plan_updated_at ON grid.plans;
+CREATE TRIGGER grid_plan_updated_at
+    BEFORE UPDATE ON grid.plans
+    FOR EACH ROW EXECUTE FUNCTION grid.set_updated_at();
 
 -- NOTIFY trigger: fires pg_notify on every new PENDING task
 CREATE OR REPLACE FUNCTION grid.notify_new_task()

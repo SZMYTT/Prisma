@@ -1,4 +1,4 @@
-from jinja2 import Template
+from jinja2 import Environment, select_autoescape
 from .models import BrandKit
 
 HTML_TEMPLATE = """<!DOCTYPE html>
@@ -557,7 +557,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 class BrandExporter:
     def export_brand_kit(self, kit: BrandKit) -> str:
         """Renders the BrandKit into a self-contained premium dark-mode HTML guidelines page."""
-        template = Template(HTML_TEMPLATE)
+        env = Environment(autoescape=select_autoescape(["html", "xml"]))
+        template = env.from_string(HTML_TEMPLATE)
         
         # Convert Pydantic model to dictionary for Jinja rendering
         kit_dict = kit.model_dump()

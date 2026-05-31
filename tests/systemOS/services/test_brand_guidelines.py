@@ -64,9 +64,13 @@ def test_colortoken_hex_format():
     c2 = ColorToken(name="Secondary", hex="#FFF", usage_rule="White color")
     assert c2.hex == "#FFF"
     
-    # Invalid hex (no #)
-    with pytest.raises(ValidationError):
-        ColorToken(name="Error", hex="FF5733", usage_rule="Invalid")
+    # Hex with surrounding whitespace (sanitized)
+    c3 = ColorToken(name="PrimaryWhitespace", hex="  #FF5733  ", usage_rule="Whitespace test")
+    assert c3.hex == "#FF5733"
+
+    # Hex without leading hash (sanitized)
+    c4 = ColorToken(name="NoHash", hex="FF5733", usage_rule="No hash test")
+    assert c4.hex == "#FF5733"
         
     # Invalid hex character
     with pytest.raises(ValidationError):

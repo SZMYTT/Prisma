@@ -1,0 +1,1012 @@
+{% extends "base.html" %}
+{% block title %}Routines & Chores | HealthOS{% endblock %}
+
+{% block head %}
+<style>
+/* ── Module Specific Styling ────────────────────────────────── */
+.routines-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+.streak-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(140,116,85,0.12);
+  color: var(--c-gold-dark);
+  border: 1px solid rgba(140,116,85,0.25);
+  padding: 6px 14px;
+  border-radius: 99px;
+  font-weight: 600;
+  font-size: 13.5px;
+  box-shadow: var(--shadow-card);
+  animation: float 3s ease-in-out infinite;
+}
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+.routines-tabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--c-card-border);
+  margin-bottom: 20px;
+}
+.routines-tab-btn {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 10px 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--c-text-muted);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.routines-tab-btn:hover {
+  color: var(--c-text-primary);
+}
+.routines-tab-btn.active {
+  color: var(--c-success);
+  border-bottom-color: var(--c-success);
+}
+
+.tab-pane {
+  display: none;
+}
+.tab-pane.active {
+  display: block;
+}
+
+/* Checklist Styling */
+.checklist-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.checklist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  background: var(--c-card);
+  border: 1px solid var(--c-card-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-card);
+  transition: transform 0.2s, border-color 0.2s, background 0.25s;
+}
+.checklist-item:hover {
+  transform: translateY(-2px);
+  border-color: var(--c-gold);
+}
+.checklist-item.completed {
+  background: rgba(58,107,74,0.04);
+  border-color: rgba(58,107,74,0.2);
+}
+.checklist-item.completed .checklist-title {
+  text-decoration: line-through;
+  color: var(--c-text-muted);
+}
+
+.checklist-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+}
+
+/* Custom Styled Checkbox */
+.custom-checkbox {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--c-card-border);
+  border-radius: 6px;
+  background: var(--c-input-bg);
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+.custom-checkbox:hover {
+  border-color: var(--c-gold);
+}
+.checklist-item.completed .custom-checkbox {
+  background: var(--c-success);
+  border-color: var(--c-success);
+}
+.custom-checkbox::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 7px;
+  width: 5px;
+  height: 10px;
+  border: solid #fff;
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg) scale(0);
+  transition: transform 0.15s;
+}
+.checklist-item.completed .custom-checkbox::after {
+  transform: rotate(45deg) scale(1);
+}
+
+.checklist-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.checklist-title {
+  font-family: 'Playfair Display', serif;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--c-text-primary);
+  transition: color 0.15s;
+}
+.checklist-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--c-text-muted);
+  flex-wrap: wrap;
+}
+
+/* Category badging */
+.badge-hygiene { background: rgba(42,91,107,0.12); color: var(--c-info); }
+.badge-chore { background: rgba(58,107,74,0.12); color: var(--c-success); }
+.badge-habit { background: rgba(155,122,42,0.12); color: var(--c-warning); }
+.badge-health { background: rgba(140,116,85,0.15); color: var(--c-gold-dark); }
+
+/* Progress Widget */
+.progress-panel {
+  display: grid;
+  grid-template-columns: 1fr 180px;
+  gap: 20px;
+  margin-bottom: 24px;
+}
+@media (max-width: 760px) {
+  .progress-panel { grid-template-columns: 1fr; }
+}
+.progress-stats-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: var(--c-card);
+  border: 1px solid var(--c-card-border);
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: var(--shadow-card);
+  text-align: center;
+}
+.progress-ring-text {
+  font-family: 'Playfair Display', serif;
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--c-text-primary);
+}
+
+/* Manage routines table styling */
+.routine-table-wrap {
+  background: var(--c-card);
+  border: 1px solid var(--c-card-border);
+  border-radius: 10px;
+  padding: 16px 20px;
+  box-shadow: var(--shadow-card);
+  overflow-x: auto;
+}
+.routine-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.routine-table th, .routine-table td {
+  padding: 12px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--c-card-border);
+}
+.routine-table th {
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  color: var(--c-text-muted);
+  background: var(--c-input-bg);
+}
+.routine-table tr:last-child td {
+  border-bottom: none;
+}
+.routine-table td.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* IOS Toggle Switch style */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 22px;
+}
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-color: var(--c-card-border);
+  transition: .2s;
+  border-radius: 34px;
+}
+.slider:before {
+  position: absolute;
+  content: "";
+  height: 16px;
+  width: 16px;
+  left: 3px;
+  bottom: 3px;
+  background-color: white;
+  transition: .2s;
+  border-radius: 50%;
+}
+input:checked + .slider {
+  background-color: var(--c-success);
+}
+input:checked + .slider:before {
+  transform: translateX(18px);
+}
+
+/* Dynamic field visibility helper */
+.conditional-field {
+  display: none;
+}
+.conditional-field.visible {
+  display: block;
+}
+
+/* Weekday selector checkboxes */
+.weekday-selector {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+}
+.weekday-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.weekday-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--c-card-border);
+  border-radius: 6px;
+  background: var(--c-input-bg);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--c-text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.weekday-btn.selected {
+  background: var(--c-success);
+  color: #fff;
+  border-color: var(--c-success);
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="routines-header">
+  <div>
+    <h1 class="page-title">Routines & Chores</h1>
+    <p class="page-subtitle">Organise and log hygiene, chores, and personal health habits</p>
+  </div>
+  <div style="display:flex;align-items:center;gap:12px;">
+    <div class="streak-badge" id="streakBadge">
+      🔥 <span id="streakDays">0</span> Day Streak
+    </div>
+    <button class="btn btn-primary" onclick="openAddModal()">+ Add Routine</button>
+  </div>
+</div>
+
+<!-- Progress and Analytics Summary -->
+<div class="progress-panel">
+  <!-- Progress stats -->
+  <div class="card" style="display:flex;align-items:center;justify-content:space-between;padding:20px;">
+    <div style="flex:1;">
+      <h2 style="font-family:'Playfair Display',serif;font-size:18px;margin-bottom:6px;">Today's Completions</h2>
+      <p style="font-size:12.5px;color:var(--c-text-muted);margin-bottom:12px;" id="completionsLabel">Start ticking off your chores!</p>
+      <div style="height:8px;background:var(--c-input-bg);border-radius:99px;overflow:hidden;margin-top:10px;">
+        <div id="completionsBar" style="width:0%;height:100%;background:var(--c-success);transition:width 0.4s ease-out;"></div>
+      </div>
+    </div>
+    <div style="width:80px;text-align:right;">
+      <div class="progress-ring-text" id="completionsPct">0%</div>
+    </div>
+  </div>
+  
+  <!-- Streaks and totals card -->
+  <div class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:center;">
+    <div style="border-right:1px solid var(--c-card-border);display:flex;flex-direction:column;justify-content:center;">
+      <div style="font-size:10px;text-transform:uppercase;color:var(--c-text-muted);font-weight:700;">Completed Today</div>
+      <div style="font-family:'Playfair Display',serif;font-size:26px;font-weight:700;color:var(--c-text-primary);" id="statCompleted">0</div>
+    </div>
+    <div style="display:flex;flex-direction:column;justify-content:center;">
+      <div style="font-size:10px;text-transform:uppercase;color:var(--c-text-muted);font-weight:700;">Active Routines</div>
+      <div style="font-family:'Playfair Display',serif;font-size:26px;font-weight:700;color:var(--c-text-primary);" id="statActive">0</div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab Navigation -->
+<div class="routines-tabs">
+  <button class="routines-tab-btn active" id="tabChecklist" onclick="switchTab('checklist')">Today's Checklist</button>
+  <button class="routines-tab-btn" id="tabManage" onclick="switchTab('manage')">Manage Routines</button>
+  <button class="routines-tab-btn" id="tabHistory" onclick="switchTab('history')">Weekly Insights</button>
+</div>
+
+<!-- Tab 1: Today's Checklist -->
+<div class="tab-pane active" id="paneChecklist">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <div class="section-label" style="margin:0;">Today's Due Items</div>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <span style="font-size:12px;color:var(--c-text-muted);">Filter:</span>
+      <select class="form-select btn-sm" id="checklistCategoryFilter" onchange="renderTodayChecklist()" style="width:110px;height:28px;padding:0 6px;">
+        <option value="all">All Items</option>
+        <option value="hygiene">Hygiene</option>
+        <option value="chore">Chores</option>
+        <option value="habit">Habits</option>
+        <option value="health">Health</option>
+      </select>
+    </div>
+  </div>
+  
+  <div class="checklist-container" id="todayChecklistContainer">
+    <div class="empty-state">Loading your checklist…</div>
+  </div>
+</div>
+
+<!-- Tab 2: Manage Routines -->
+<div class="tab-pane" id="paneManage">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <div class="section-label" style="margin:0;">Configure Habits & Chores</div>
+  </div>
+  
+  <div class="routine-table-wrap">
+    <table class="routine-table">
+      <thead>
+        <tr>
+          <th>Routine</th>
+          <th>Category</th>
+          <th>Frequency</th>
+          <th>Status</th>
+          <th>Last Completed</th>
+          <th style="width:120px;text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="routineTableBody">
+        <tr>
+          <td colspan="6" class="empty-state">Loading configurations…</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tab 3: History & Insights -->
+<div class="tab-pane" id="paneHistory">
+  <div class="card" style="margin-bottom:20px;">
+    <div class="card-title">Completions Over Last 7 Days</div>
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;height:160px;padding:10px 20px 0;margin-top:10px;">
+      <!-- Weekly bars will load dynamically here -->
+      <div id="weeklyHistoryChart" style="display:flex;width:100%;height:100%;align-items:flex-end;justify-content:space-around;">
+        <div class="empty-state">Loading history…</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── Modal: Add Routine ──────────────────────────────────────── -->
+<div class="modal-overlay" id="addRoutineModal">
+  <div class="modal-box" style="width: 480px;">
+    <div class="modal-header">
+      <h3 class="modal-title">New Routine</h3>
+      <button class="modal-close" onclick="closeAddModal()">×</button>
+    </div>
+    
+    <div class="form-group">
+      <label class="form-label">Title / Task Name</label>
+      <input type="text" class="form-input" id="addTitle" placeholder="e.g. Floss teeth, Clean kitchen counter" required />
+    </div>
+    
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Category</label>
+        <select class="form-select" id="addCategory">
+          <option value="hygiene">Hygiene</option>
+          <option value="chore" selected>Chore / Household</option>
+          <option value="habit">Habit / Routine</option>
+          <option value="health">Personal Health</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Frequency</label>
+        <select class="form-select" id="addFrequency" onchange="toggleAddFrequencyFields()">
+          <option value="daily" selected>Daily</option>
+          <option value="days_of_week">Days of Week</option>
+          <option value="weekly">Weekly</option>
+          <option value="monthly">Monthly</option>
+          <option value="custom">Custom (Every X days)</option>
+        </select>
+      </div>
+    </div>
+    
+    <!-- Conditional: Custom days of week select -->
+    <div class="form-group conditional-field" id="addDowsGroup">
+      <label class="form-label">Select Days of Week</label>
+      <div class="weekday-selector">
+        <button class="weekday-btn" data-dow="0" onclick="toggleDowButton(this)">M</button>
+        <button class="weekday-btn" data-dow="1" onclick="toggleDowButton(this)">T</button>
+        <button class="weekday-btn" data-dow="2" onclick="toggleDowButton(this)">W</button>
+        <button class="weekday-btn" data-dow="3" onclick="toggleDowButton(this)">T</button>
+        <button class="weekday-btn" data-dow="4" onclick="toggleDowButton(this)">F</button>
+        <button class="weekday-btn" data-dow="5" onclick="toggleDowButton(this)">S</button>
+        <button class="weekday-btn" data-dow="6" onclick="toggleDowButton(this)">S</button>
+      </div>
+    </div>
+    
+    <!-- Conditional: Custom interval select -->
+    <div class="form-group conditional-field" id="addIntervalGroup">
+      <label class="form-label">Repeat Every (Days)</label>
+      <input type="number" class="form-input" id="addInterval" min="1" max="365" value="3" />
+    </div>
+    
+    <div class="form-group">
+      <label class="form-label">Notes (Optional)</label>
+      <input type="text" class="form-input" id="addNotes" placeholder="Quick instructions or reference..." />
+    </div>
+    
+    <button class="btn btn-primary btn-full" onclick="saveNewRoutine()" style="margin-top: 10px;">Save Routine</button>
+  </div>
+</div>
+
+
+<!-- ── Modal: Edit Routine ──────────────────────────────────────── -->
+<div class="modal-overlay" id="editRoutineModal">
+  <div class="modal-box" style="width: 480px;">
+    <div class="modal-header">
+      <h3 class="modal-title">Edit Routine</h3>
+      <button class="modal-close" onclick="closeEditModal()">×</button>
+    </div>
+    
+    <input type="hidden" id="editRoutineId" />
+    
+    <div class="form-group">
+      <label class="form-label">Title / Task Name</label>
+      <input type="text" class="form-input" id="editTitle" required />
+    </div>
+    
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Category</label>
+        <select class="form-select" id="editCategory">
+          <option value="hygiene">Hygiene</option>
+          <option value="chore">Chore / Household</option>
+          <option value="habit">Habit / Routine</option>
+          <option value="health">Personal Health</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Frequency</label>
+        <select class="form-select" id="editFrequency" onchange="toggleEditFrequencyFields()">
+          <option value="daily">Daily</option>
+          <option value="days_of_week">Days of Week</option>
+          <option value="weekly">Weekly</option>
+          <option value="monthly">Monthly</option>
+          <option value="custom">Custom (Every X days)</option>
+        </select>
+      </div>
+    </div>
+    
+    <!-- Conditional: Edit Custom days of week select -->
+    <div class="form-group conditional-field" id="editDowsGroup">
+      <label class="form-label">Select Days of Week</label>
+      <div class="weekday-selector">
+        <button class="weekday-btn" data-dow="0" onclick="toggleDowButton(this)">M</button>
+        <button class="weekday-btn" data-dow="1" onclick="toggleDowButton(this)">T</button>
+        <button class="weekday-btn" data-dow="2" onclick="toggleDowButton(this)">W</button>
+        <button class="weekday-btn" data-dow="3" onclick="toggleDowButton(this)">T</button>
+        <button class="weekday-btn" data-dow="4" onclick="toggleDowButton(this)">F</button>
+        <button class="weekday-btn" data-dow="5" onclick="toggleDowButton(this)">S</button>
+        <button class="weekday-btn" data-dow="6" onclick="toggleDowButton(this)">S</button>
+      </div>
+    </div>
+    
+    <!-- Conditional: Edit Custom interval select -->
+    <div class="form-group conditional-field" id="editIntervalGroup">
+      <label class="form-label">Repeat Every (Days)</label>
+      <input type="number" class="form-input" id="editInterval" min="1" max="365" />
+    </div>
+    
+    <div class="form-group">
+      <label class="form-label">Notes (Optional)</label>
+      <input type="text" class="form-input" id="editNotes" />
+    </div>
+    
+    <button class="btn btn-primary btn-full" onclick="saveEditedRoutine()" style="margin-top: 10px;">Save Changes</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Local variables for in-memory states
+let allRoutines = [];
+let todayChecklist = [];
+
+// ── Tab Management ───────────────────────────────────────────
+function switchTab(tab) {
+  document.querySelectorAll('.routines-tab-btn').forEach(btn => btn.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.remove('active'));
+  
+  if (tab === 'checklist') {
+    document.getElementById('tabChecklist').classList.add('active');
+    document.getElementById('paneChecklist').classList.add('active');
+    renderTodayChecklist();
+  } else if (tab === 'manage') {
+    document.getElementById('tabManage').classList.add('active');
+    document.getElementById('paneManage').classList.add('active');
+    loadRoutinesConfigurations();
+  } else if (tab === 'history') {
+    document.getElementById('tabHistory').classList.add('active');
+    document.getElementById('paneHistory').classList.add('active');
+    loadHistoryInsights();
+  }
+}
+
+// ── Toggle active selector helper for Mon-Sun buttons ─────────
+function toggleDowButton(btn) {
+  btn.classList.toggle('selected');
+}
+function getSelectedDows(groupSelector) {
+  const selected = [];
+  document.querySelectorAll(`${groupSelector} .weekday-btn.selected`).forEach(btn => {
+    selected.push(parseInt(btn.dataset.dow));
+  });
+  return selected.length > 0 ? selected : null;
+}
+function setSelectedDows(groupSelector, dows) {
+  document.querySelectorAll(`${groupSelector} .weekday-btn`).forEach(btn => {
+    const dow = parseInt(btn.dataset.dow);
+    if (dows && dows.includes(dow)) {
+      btn.classList.add('selected');
+    } else {
+      btn.classList.remove('selected');
+    }
+  });
+}
+
+// ── Add Routine Modal dynamic fields ──────────────────────────
+function toggleAddFrequencyFields() {
+  const freq = document.getElementById('addFrequency').value;
+  const dowsGroup = document.getElementById('addDowsGroup');
+  const intervalGroup = document.getElementById('addIntervalGroup');
+  
+  dowsGroup.classList.remove('visible');
+  intervalGroup.classList.remove('visible');
+  
+  if (freq === 'days_of_week') {
+    dowsGroup.classList.add('visible');
+  } else if (freq === 'custom') {
+    intervalGroup.classList.add('visible');
+  }
+}
+function openAddModal() {
+  document.getElementById('addTitle').value = '';
+  document.getElementById('addCategory').value = 'chore';
+  document.getElementById('addFrequency').value = 'daily';
+  document.getElementById('addInterval').value = '3';
+  document.getElementById('addNotes').value = '';
+  setSelectedDows('#addDowsGroup', null);
+  toggleAddFrequencyFields();
+  document.getElementById('addRoutineModal').classList.add('open');
+}
+function closeAddModal() {
+  document.getElementById('addRoutineModal').classList.remove('open');
+}
+
+// ── Edit Routine Modal dynamic fields ─────────────────────────
+function toggleEditFrequencyFields() {
+  const freq = document.getElementById('editFrequency').value;
+  const dowsGroup = document.getElementById('editDowsGroup');
+  const intervalGroup = document.getElementById('editIntervalGroup');
+  
+  dowsGroup.classList.remove('visible');
+  intervalGroup.classList.remove('visible');
+  
+  if (freq === 'days_of_week') {
+    dowsGroup.classList.add('visible');
+  } else if (freq === 'custom') {
+    intervalGroup.classList.add('visible');
+  }
+}
+function closeEditModal() {
+  document.getElementById('editRoutineModal').classList.remove('remove');
+  document.getElementById('editRoutineModal').classList.remove('open');
+}
+
+// ── Load Stats (Streak, Completions) ───────────────────────────
+async function loadStats() {
+  try {
+    const stats = await fetch('/api/routines/stats').then(res => res.json());
+    
+    document.getElementById('streakDays').textContent = stats.streak;
+    document.getElementById('statCompleted').textContent = stats.completed_today;
+    document.getElementById('statActive').textContent = stats.active_count;
+    
+    // Update progress bar
+    const dueCount = todayChecklist.length;
+    const completedCount = todayChecklist.filter(item => item.completed_today).length;
+    
+    const pct = dueCount > 0 ? Math.round((completedCount / dueCount) * 100) : 0;
+    
+    document.getElementById('completionsPct').textContent = pct + '%';
+    document.getElementById('completionsBar').style.width = pct + '%';
+    
+    if (dueCount === 0) {
+      document.getElementById('completionsLabel').textContent = "No routines scheduled for today! Enjoy your rest.";
+    } else if (pct === 100) {
+      document.getElementById('completionsLabel').textContent = "Incredible! 100% of today's routines checked off! 🎉";
+    } else {
+      document.getElementById('completionsLabel').textContent = `Done ${completedCount} of ${dueCount} routines due today. Keep it up!`;
+    }
+  } catch (err) {
+    console.warn("Error loading routine stats", err);
+  }
+}
+
+// ── Tab 1: checklist loader & toggles ────────────────────────
+async function loadTodayChecklist() {
+  try {
+    todayChecklist = await fetch('/api/routines/today').then(res => res.json());
+    renderTodayChecklist();
+  } catch (err) {
+    console.error("Error loading checklist", err);
+    document.getElementById('todayChecklistContainer').innerHTML = `<div class="empty-state error">Failed to load checklist.</div>`;
+  }
+}
+
+function renderTodayChecklist() {
+  const container = document.getElementById('todayChecklistContainer');
+  const catFilter = document.getElementById('checklistCategoryFilter').value;
+  
+  const filtered = todayChecklist.filter(item => {
+    if (catFilter === 'all') return true;
+    return item.category === catFilter;
+  });
+  
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="card empty-state" style="padding: 30px;">
+      ✨ No pending routines in this category for today! Take a breather.
+    </div>`;
+    loadStats();
+    return;
+  }
+  
+  container.innerHTML = filtered.map(item => {
+    const isCompleted = item.completed_today;
+    const badgeText = item.category.charAt(0).toUpperCase() + item.category.slice(1);
+    
+    // Build human-friendly schedule label
+    let freqLabel = 'Daily';
+    if (item.frequency === 'days_of_week') {
+      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      const mapped = item.days_of_week.map(d => days[d]).join(', ');
+      freqLabel = `Weekly on: ${mapped}`;
+    } else if (item.frequency === 'weekly') {
+      freqLabel = 'Weekly';
+    } else if (item.frequency === 'monthly') {
+      freqLabel = 'Monthly';
+    } else if (item.frequency === 'custom') {
+      freqLabel = `Every ${item.interval_days} days`;
+    }
+    
+    return `<div class="checklist-item ${isCompleted ? 'completed' : ''}" id="checklist-item-${item.id}">
+      <div class="checklist-left">
+        <div class="custom-checkbox" onclick="toggleChecklistCompletion(${item.id}, ${isCompleted})"></div>
+        <div class="checklist-details">
+          <span class="checklist-title">${item.title}</span>
+          <div class="checklist-meta">
+            <span class="badge badge-${item.category}">${badgeText}</span>
+            <span>⏱ ${freqLabel}</span>
+            ${item.notes ? `<span style="color:var(--c-text-muted);">• &nbsp;<i>${item.notes}</i></span>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  
+  loadStats();
+}
+
+async function toggleChecklistCompletion(id, currentlyCompleted) {
+  const itemElement = document.getElementById(`checklist-item-${id}`);
+  
+  if (currentlyCompleted) {
+    // Uncomplete (DELETE log entry)
+    itemElement.classList.remove('completed');
+    try {
+      const res = await fetch(`/api/routines/${id}/complete`, { method: 'DELETE' }).then(r => r.json());
+      if (res.ok) {
+        showToast("Routine unchecked");
+        // Update local memory
+        const idx = todayChecklist.findIndex(x => x.id === id);
+        if (idx > -1) todayChecklist[idx].completed_today = false;
+        renderTodayChecklist();
+      }
+    } catch (err) {
+      showToast("Network error", "error");
+      itemElement.classList.add('completed');
+    }
+  } else {
+    // Complete (POST log entry)
+    itemElement.classList.add('completed');
+    try {
+      const res = await fetch(`/api/routines/${id}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notes: "Completed via checklist" })
+      });
+      if (res.status === 201) {
+        showToast("Chore completed! Good job.");
+        const idx = todayChecklist.findIndex(x => x.id === id);
+        if (idx > -1) todayChecklist[idx].completed_today = true;
+        renderTodayChecklist();
+      } else {
+        const errJson = await res.json();
+        showToast(errJson.error || "Error completed", "error");
+        itemElement.classList.remove('completed');
+      }
+    } catch (err) {
+      showToast("Network error", "error");
+      itemElement.classList.remove('completed');
+    }
+  }
+}
+
+// ── Tab 2: Configurations CRUD ───────────────────────────────
+async function loadRoutinesConfigurations() {
+  const body = document.getElementById('routineTableBody');
+  try {
+    allRoutines = await fetch('/api/routines').then(res => res.json());
+    
+    if (allRoutines.length === 0) {
+      body.innerHTML = `<tr><td colspan="6" class="empty-state">No routines created yet. Add your first routine!</td></tr>`;
+      return;
+    }
+    
+    body.innerHTML = allRoutines.map(item => {
+      const activeChecked = item.active ? 'checked' : '';
+      const badgeText = item.category.charAt(0).toUpperCase() + item.category.slice(1);
+      
+      let freqLabel = 'Daily';
+      if (item.frequency === 'days_of_week') {
+        const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+        const mapped = item.days_of_week.map(d => days[d]).join(', ');
+        freqLabel = `Weekly (${mapped})`;
+      } else if (item.frequency === 'weekly') {
+        freqLabel = 'Weekly';
+      } else if (item.frequency === 'monthly') {
+        freqLabel = 'Monthly';
+      } else if (item.frequency === 'custom') {
+        freqLabel = `Every ${item.interval_days}d`;
+      }
+      
+      let lastCompStr = 'Never';
+      if (item.last_completed_at) {
+        const dt = new Date(item.last_completed_at);
+        lastCompStr = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' · ' + dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      }
+      
+      return `<tr>
+        <td style="font-weight:600;color:var(--c-text-primary);">${item.title}</td>
+        <td><span class="badge badge-${item.category}">${badgeText}</span></td>
+        <td>${freqLabel}</td>
+        <td>
+          <label class="switch">
+            <input type="checkbox" ${activeChecked} onchange="toggleRoutineActiveStatus(${item.id}, this.checked)" />
+            <span class="slider"></span>
+          </label>
+        </td>
+        <td style="color:var(--c-text-muted);font-size:12.5px;">${lastCompStr}</td>
+        <td class="actions" style="text-align:right;justify-content:flex-end;">
+          <button class="btn btn-secondary btn-sm" onclick="openEditModal(${item.id})">Edit</button>
+          <button class="btn btn-secondary btn-sm" onclick="deleteRoutine(${item.id})" style="border-color:var(--c-error);color:var(--c-error);">Delete</button>
+        </td>
+      </tr>`;
+    }).join('');
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="6" class="empty-state error">Failed to load routine configurations.</td></tr>`;
+  }
+}
+
+async function saveNewRoutine() {
+  const title = document.getElementById('addTitle').value.trim();
+  const category = document.getElementById('addCategory').value;
+  const frequency = document.getElementById('addFrequency').value;
+  const interval_days = parseInt(document.getElementById('addInterval').value) || 1;
+  const days_of_week = getSelectedDows('#addDowsGroup');
+  const notes = document.getElementById('addNotes').value.trim();
+  
+  if (!title) {
+    showToast("Routine title is required", "error");
+    return;
+  }
+  
+  if (frequency === 'days_of_week' && !days_of_week) {
+    showToast("Please select at least one weekday", "error");
+    return;
+  }
+  
+  try {
+    const res = await fetch('/api/routines', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, category, frequency, interval_days, days_of_week, notes })
+    });
+    
+    if (res.status === 201) {
+      showToast("Routine successfully created!");
+      closeAddModal();
+      // Reload checklist
+      await loadTodayChecklist();
+      // If we are on manage tab, reload config list
+      if (document.getElementById('paneManage').classList.contains('active')) {
+        loadRoutinesConfigurations();
+      }
+    } else {
+      const err = await res.json();
+      showToast(err.error || "Failed to create routine", "error");
+    }
+  } catch (err) {
+    showToast("Network error", "error");
+  }
+}
+
+async function toggleRoutineActiveStatus(id, active) {
+  try {
+    const res = await fetch(`/api/routines/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active })
+    });
+    if (res.ok) {
+      showToast(active ? "Routine activated" : "Routine deactivated");
+      loadTodayChecklist();
+    } else {
+      showToast("Failed to toggle status", "error");
+    }
+  } catch (err) {
+    showToast("Network error", "error");
+  }
+}
+
+async function openEditModal(id) {
+  const routine = allRoutines.find(x => x.id === id);
+  if (!routine) return;
+  
+  document.getElementById('editRoutineId').value = routine.id;
+  document.getElementById('editTitle').value = routine.title;
+  document.getElementById('editCategory').value = routine.category;
+  document.getElementById('editFrequency').value = routine.frequency;
+  document.getElementById('editInterval').value = routine.interval_days || 3;
+  document.getElementById('editNotes').value = routine.notes || '';
+  
+  setSelectedDows('#editDowsGroup', routine.days_of_week);
+  toggleEditFrequencyFields();
+  
+  document.getElementById('editRoutineModal').classList.add('open');
+}
+
+async function saveEditedRoutine() {
+  const id = document.getElementById('editRoutineId').value;
+  const title = document.getElementById('editTitle').value.trim();
+  const category = document.getElementById('editCategory').value;
+  const frequency = document.getElementById('editFrequency').value;
+  const interval_days = parseInt(document.getElementById('editInterval').value) || 1;
+  const days_of_week = getSelectedDows('#editDowsGroup');
+  const notes = document.getElementById('editNotes').value.trim();
+  
+  if (!title) {
+    showToast("Routine title is required", "error");
+    return;
+  }
+  if (frequency === 'days_of_week' && !days_of_week) {
+    showToast("Please select at least one weekday", "error");
+    return;
+  }
+  
+  try {
+    const res = await fetch(`/api/routines/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, category, frequency, interval_days, days_of_week, notes })
+    });
+    
+    if (res.ok) {
+      showToast("Routine successfully updated!");
+      closeEditModal();
+      await loadTodayChecklist();
+      loadRoutinesConfigurations();
+    } else {
+      showToast("Failed to update routine", "error");
+    }
+  } catch (err) {
+    showToast("Network error", "error");
+  }
+}
+
+async function deleteRoutine(id) {
+  if (!confirm("Are you sure you want to delete this routine? This will delete all completions history as well.")) return;
+  
+  try {
+    const res = await fetch(`/api/routines/${id}`, { method: 'DELETE' }).then(r => r.json());
+    if (res.ok) {
+      showToast("Routine deleted");
+      await loadTodayChecklist();
+      loadRoutinesConfigurations();
+    } else {
+      showToast("Failed to delete routine", "error");
+    }
+  } catch (err) {
+    showToast("Network error", "error");
+  }
+}
+
+// ── Tab 3: Insights Over Last 7 Days ──────────────────────────
+async function loadHistoryInsights() {
+  const chartContainer = document.getElementById('weeklyHistoryChart');
+  try {
+    const stats = await fetch('/api/routines/stats').then(res => res.json());
+    const weeklyData = stats.weekly_history || [];
+    
+    if (weeklyData.length === 0) {
+      chartContainer.innerHTML = `<div class="empty-state">No completions log available for visual insights. Check off some tasks!</div>`;
+      return;
+    }
+    
+    const maxVal = Math.max(...weeklyData.map(d => d.count), 4); // baseline height
+    
+    chartContainer.innerHTML = weeklyData.map(d => {
+      const heightPct = Math.round((d.count / maxVal) * 100);
+      return `<div style="display:flex;flex-direction:column;align-items:center;height:100%;flex:1;">
+        <div style="font-size:11px;font-weight:700;color:var(--c-text-primary);margin-bottom:6px;">${d.count > 0 ? d.count : ''}</div>
+        <div style="width:28px;height:${heightPct}%;background:var(--c-success);border-radius:4px 4px 0 0;min-height:${d.count > 0 ? '6px' : '0'};transition:height 0.4s ease-out;opacity:${d.count > 0 ? '1' : '0.12'};"></div>
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--c-text-muted);margin-top:8px;">${d.day_name}</div>
+      </div>`;
+    }).join('');
+    
+  } catch (err) {
+    chartContainer.innerHTML = `<div class="empty-state error">Failed to load weekly history.</div>`;
+  }
+}
+
+// ── Initialization ───────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  loadTodayChecklist();
+});
+</script>
+{% endblock %}

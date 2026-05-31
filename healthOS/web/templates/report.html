@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Weekly Report — HealthOS{% endblock %}
+
+{% block head %}
+<style>
+  @media print {
+    .app-sidebar, .app-header, .page-header {
+      display: none !important;
+    }
+    .app-main {
+      margin-left: 0 !important;
+      padding: 0 !important;
+    }
+    .report-container {
+      border: none;
+      box-shadow: none;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Weekly Report</h1>
+    <p class="page-subtitle">Summary of health KPIs for the past week</p>
+  </div>
+  <button class="btn btn-secondary" onclick="window.print()">Export PDF / Print</button>
+</div>
+
+<div class="report-container">
+  <div class="report-header">
+    <h2 class="report-title">Weekly Health Report</h2>
+    <p class="text-muted" style="font-size:13px;">Week of {{ week_start }} to {{ week_end }}</p>
+  </div>
+
+  <div class="report-section">
+    <h3>Key Performance Indicators</h3>
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <h4>Workouts Completed</h4>
+        <div class="val">{{ kpis.workouts }}</div>
+      </div>
+      <div class="kpi-card">
+        <h4>Total Volume (kg)</h4>
+        <div class="val">{{ kpis.volume|round(1) }}</div>
+      </div>
+      <div class="kpi-card">
+        <h4>Avg Weight (kg)</h4>
+        <div class="val">{{ kpis.avg_weight|round(1) if kpis.avg_weight else '—' }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="report-section">
+    <h3>Workout Summary</h3>
+    {% if workouts %}
+    <div style="display:flex;flex-direction:column;gap:5px;">
+      {% for w in workouts %}
+      <div class="log-item">
+        <div>
+          <div class="log-value" style="font-size:14px;">{{ w.name }}</div>
+          <div class="log-date">{{ w.date }} · {{ w.sets }} sets</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">No workouts logged this week.</div>
+    {% endif %}
+  </div>
+
+  <div class="report-section">
+    <h3>Nutrition Summary</h3>
+    {% if meals %}
+    <div style="display:flex;flex-direction:column;gap:5px;">
+      {% for m in meals %}
+      <div class="log-item">
+        <div>
+          <div class="log-value" style="font-size:14px;">{{ m.name }}</div>
+          <div class="log-date">{{ m.date }} · {{ m.type }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">No meals logged this week.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

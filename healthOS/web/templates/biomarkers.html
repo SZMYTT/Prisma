@@ -1,0 +1,445 @@
+{% extends "base.html" %}
+{% block title %}Blood Tests — HealthOS{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Blood Test Vault</h1>
+    <p class="page-subtitle">Log, visualise, and correlate biomarker data over time</p>
+  </div>
+</div>
+
+<div class="vault-grid">
+
+  <!-- ── LEFT: log panel ───────────────────────────────── -->
+  <div style="display:flex;flex-direction:column;gap:14px;">
+
+    <!-- Log new test -->
+    <div class="card">
+      <div class="card-title">Log New Test</div>
+      <div class="form-group">
+        <label class="form-label">Test Date</label>
+        <input class="form-input" type="date" id="testDate">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Lab / Clinic</label>
+        <input class="form-input" type="text" id="testLab" placeholder="e.g. Medichecks, NHS">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Notes</label>
+        <input class="form-input" type="text" id="testNotes" placeholder="Fasted, morning…">
+      </div>
+      <div class="section-label" style="margin-top:0;">Biomarker Results</div>
+      <div class="test-form-rows" id="biomarkerRows"></div>
+      <button class="add-row-link" onclick="addBiomarkerRow()">+ Add biomarker</button>
+      <button class="btn btn-primary btn-full" style="margin-top:12px;" onclick="submitTest()">
+        Save Blood Test
+      </button>
+    </div>
+
+    <!-- Past tests -->
+    <div class="card">
+      <div class="card-title">Past Tests</div>
+      <div id="pastTests">
+        <div class="empty-state">Loading…</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── RIGHT: analytics ──────────────────────────────── -->
+  <div style="display:flex;flex-direction:column;gap:14px;">
+
+    <!-- Analytics controls -->
+    <div class="card">
+      <div class="card-title">Analytics</div>
+      <div class="analytics-controls">
+        <div class="form-group">
+          <label class="form-label">Biomarker</label>
+          <select class="form-select" id="analyticsSelect" onchange="loadAnalytics()">
+            <option value="">— select —</option>
+          </select>
+        </div>
+        <div class="form-group" style="min-width:150px;">
+          <label class="form-label">Correlate with</label>
+          <select class="form-select" id="correlateMetric" onchange="loadCorrelation()">
+            <option value="sleep_hrs">Sleep (hrs)</option>
+            <option value="resting_hr">Resting HR</option>
+            <option value="hrv_ms">HRV</option>
+            <option value="steps">Steps</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Single biomarker chart -->
+      <div id="singleChartWrap" style="display:none;">
+        <div class="bm-chart-header">
+          <div>
+            <div class="bm-chart-title" id="singleChartTitle"></div>
+            <div class="bm-chart-unit"  id="singleChartUnit"></div>
+          </div>
+          <div class="bm-chart-status" id="singleChartStatus"></div>
+        </div>
+        <div class="bm-chart-wrap" style="height:200px;">
+          <canvas id="singleChart"></canvas>
+          <div class="chart-empty" id="singleChartEmpty" style="display:none;">No data yet — log a test above</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Correlation chart -->
+    <div class="card" id="corrCard" style="display:none;">
+      <div class="card-title" id="corrTitle">Correlation</div>
+      <div class="corr-chart-wrap">
+        <canvas id="corrChart"></canvas>
+      </div>
+      <div class="chart-legend" style="margin-top:10px;">
+        <span class="legend-dot" style="background:#8C7455;"></span><span id="corrBioLabel">Biomarker</span>
+        <span class="legend-dot" style="background:#3A6B4A;margin-left:14px;"></span><span id="corrMetricLabel">Metric</span>
+      </div>
+    </div>
+
+    <!-- All biomarker overview -->
+    <div class="card">
+      <div class="card-title">All Biomarkers</div>
+      <div id="overviewGrid">
+        <div class="empty-state">Log a test above to see charts here.</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let biomarkerMap  = {};
+let allFlat       = [];
+let singleChart   = null;
+let corrChartInst = null;
+
+document.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('testDate').value = new Date().toISOString().slice(0, 10);
+  await loadBiomarkerDictionary();
+  addBiomarkerRow();
+  loadPastTests();
+  loadOverviewGrid();
+});
+
+// ── Biomarker dictionary ─────────────────────────────────────
+async function loadBiomarkerDictionary() {
+  const grouped = await fetch('/api/biomarkers').then(r => r.json());
+  allFlat = [];
+  for (const [cat, items] of Object.entries(grouped)) {
+    items.forEach(b => {
+      biomarkerMap[b.id] = b;
+      allFlat.push({ ...b, category: cat });
+    });
+  }
+  const sel = document.getElementById('analyticsSelect');
+  for (const [cat, items] of Object.entries(grouped)) {
+    const og = document.createElement('optgroup');
+    og.label = cat;
+    items.forEach(b => {
+      const o = document.createElement('option');
+      o.value = b.id; o.textContent = b.name;
+      og.appendChild(o);
+    });
+    sel.appendChild(og);
+  }
+}
+
+// ── Dynamic row builder ───────────────────────────────────────
+function buildSelect() {
+  const sel = document.createElement('select');
+  sel.className = 'form-select';
+  const grouped = {};
+  allFlat.forEach(b => { (grouped[b.category] = grouped[b.category] || []).push(b); });
+  const blank = document.createElement('option');
+  blank.value = ''; blank.textContent = '— biomarker —';
+  sel.appendChild(blank);
+  for (const [cat, items] of Object.entries(grouped)) {
+    const og = document.createElement('optgroup');
+    og.label = cat;
+    items.forEach(b => {
+      const o = document.createElement('option');
+      o.value = b.id;
+      o.textContent = b.name + (b.unit ? ` (${b.unit})` : '');
+      og.appendChild(o);
+    });
+    sel.appendChild(og);
+  }
+  return sel;
+}
+
+function addBiomarkerRow() {
+  const row = document.createElement('div');
+  row.className = 'biomarker-input-row';
+  const sel = buildSelect();
+  const inp = document.createElement('input');
+  inp.type = 'number'; inp.step = '0.01'; inp.className = 'form-input';
+  inp.placeholder = 'Value';
+  const del = document.createElement('button');
+  del.className = 'remove-row-btn'; del.textContent = '×';
+  del.onclick = () => row.remove();
+  row.appendChild(sel); row.appendChild(inp); row.appendChild(del);
+  document.getElementById('biomarkerRows').appendChild(row);
+}
+
+// ── Submit test ───────────────────────────────────────────────
+async function submitTest() {
+  const test_date = document.getElementById('testDate').value;
+  const lab_name  = document.getElementById('testLab').value.trim();
+  const notes     = document.getElementById('testNotes').value.trim();
+
+  const rows    = document.querySelectorAll('.biomarker-input-row');
+  const results = [];
+  rows.forEach(row => {
+    const bid = row.querySelector('select').value;
+    const val = parseFloat(row.querySelector('input').value);
+    if (bid && !isNaN(val)) results.push({ biomarker_id: +bid, value: val });
+  });
+
+  if (!test_date)      { showToast('Enter a test date', 'error'); return; }
+  if (!results.length) { showToast('Add at least one result', 'error'); return; }
+
+  const res = await fetch('/api/blood-tests', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ test_date, lab_name, notes, results })
+  });
+  if (res.status === 201) {
+    showToast(`Test saved — ${results.length} biomarker${results.length > 1 ? 's' : ''} logged`);
+    document.getElementById('testLab').value   = '';
+    document.getElementById('testNotes').value = '';
+    document.getElementById('biomarkerRows').innerHTML = '';
+    addBiomarkerRow();
+    loadPastTests();
+    loadOverviewGrid();
+  } else {
+    const err = await res.json();
+    showToast(err.error || 'Error saving', 'error');
+  }
+}
+
+// ── Past tests ────────────────────────────────────────────────
+async function loadPastTests() {
+  const tests = await fetch('/api/blood-tests').then(r => r.json());
+  const el    = document.getElementById('pastTests');
+  if (!tests.length) { el.innerHTML = '<div class="empty-state">No tests logged yet.</div>'; return; }
+  el.innerHTML = tests.map(t => `
+    <div class="test-event-row">
+      <div>
+        <div class="test-event-date">${new Date(t.test_date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
+        <div class="test-event-meta">${t.lab_name || '—'} · ${t.result_count} marker${t.result_count !== 1 ? 's' : ''}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ── Single biomarker analytics ────────────────────────────────
+async function loadAnalytics() {
+  const bid = document.getElementById('analyticsSelect').value;
+  if (!bid) return;
+
+  const { history, meta } = await fetch(`/api/biomarkers/${bid}/history`).then(r => r.json());
+  const wrap  = document.getElementById('singleChartWrap');
+  const empty = document.getElementById('singleChartEmpty');
+
+  document.getElementById('singleChartTitle').textContent = meta.name || '';
+  document.getElementById('singleChartUnit').textContent  = meta.unit ? `Unit: ${meta.unit}` : '';
+
+  if (!history.length) { wrap.style.display = ''; empty.style.display = 'flex'; return; }
+  wrap.style.display = ''; empty.style.display = 'none';
+
+  const latest   = history[history.length - 1].value;
+  const statusEl = document.getElementById('singleChartStatus');
+  if (meta.range_min !== null && meta.range_max !== null) {
+    if (latest < meta.range_min)
+      statusEl.innerHTML = `Latest: <strong>${latest} ${meta.unit || ''}</strong> <span class="status-pill pill-low">Below Range</span>`;
+    else if (latest > meta.range_max)
+      statusEl.innerHTML = `Latest: <strong>${latest} ${meta.unit || ''}</strong> <span class="status-pill pill-high">Above Range</span>`;
+    else
+      statusEl.innerHTML = `Latest: <strong>${latest} ${meta.unit || ''}</strong> <span class="status-pill pill-ok">Optimal</span>`;
+  } else {
+    statusEl.textContent = `Latest: ${latest} ${meta.unit || ''}`;
+  }
+
+  const cc     = chartColors();
+  const labels = history.map(h => new Date(h.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }));
+  const values = history.map(h => h.value);
+
+  if (singleChart) singleChart.destroy();
+  singleChart = new Chart(document.getElementById('singleChart').getContext('2d'), {
+    type: 'line',
+    data: { labels, datasets: [{
+      label: meta.name, data: values,
+      borderColor: '#8C7455', backgroundColor: 'rgba(140,116,85,0.10)',
+      borderWidth: 2, pointRadius: 4, pointBackgroundColor: '#8C7455',
+      tension: 0.3, fill: true,
+    }]},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: cc.grid }, ticks: { font: { size: 10 }, color: cc.tick } },
+        y: { grid: { color: cc.grid }, ticks: { font: { size: 10 }, color: '#8C7455' } },
+      }
+    },
+    plugins: [rangeBandPlugin(meta.range_min, meta.range_max)],
+  });
+
+  loadCorrelation();
+}
+
+// ── Range band plugin ─────────────────────────────────────────
+function rangeBandPlugin(rMin, rMax) {
+  return {
+    id: 'rangeBand',
+    beforeDraw(chart) {
+      if (rMin === null || rMax === null) return;
+      const { ctx, chartArea: { left, right }, scales: { y } } = chart;
+      const yMin = y.getPixelForValue(rMin), yMax = y.getPixelForValue(rMax);
+      ctx.save();
+      ctx.fillStyle = 'rgba(58,107,74,0.09)';
+      ctx.fillRect(left, Math.min(yMin, yMax), right - left, Math.abs(yMax - yMin));
+      ctx.restore();
+    }
+  };
+}
+
+// ── Overview grid ─────────────────────────────────────────────
+async function loadOverviewGrid() {
+  const tests = await fetch('/api/blood-tests').then(r => r.json());
+  if (!tests.length) return;
+
+  const grid    = document.getElementById('overviewGrid');
+  const seenIds = new Set();
+  const cc      = chartColors();
+  const byCategory = {};
+
+  for (const b of allFlat) {
+    const { history, meta } = await fetch(`/api/biomarkers/${b.id}/history`).then(r => r.json());
+    if (!history.length || seenIds.has(b.id)) continue;
+    seenIds.add(b.id);
+
+    const latest = history[history.length - 1].value;
+    let statusClass = 'bm-status-none', statusText = `${latest} ${meta.unit || ''}`, pillClass = '';
+    if (meta.range_min !== null && meta.range_max !== null) {
+      if (latest < meta.range_min)      { statusClass = 'bm-status-low';  statusText += ' ↓'; pillClass = 'pill-low'; }
+      else if (latest > meta.range_max) { statusClass = 'bm-status-high'; statusText += ' ↑'; pillClass = 'pill-high'; }
+      else                              { statusClass = 'bm-status-ok';   pillClass = 'pill-ok'; }
+    }
+
+    const cat = b.category || 'Other';
+    if (!byCategory[cat]) byCategory[cat] = [];
+    byCategory[cat].push({ b, meta, history, latest, statusClass, statusText, pillClass });
+  }
+
+  if (!seenIds.size) {
+    grid.innerHTML = '<div class="empty-state">Log a test above to see charts.</div>';
+    return;
+  }
+
+  grid.innerHTML = '';
+
+  for (const [cat, items] of Object.entries(byCategory)) {
+    const section = document.createElement('div');
+    section.className = 'bm-category-section';
+    section.innerHTML = `<div class="bm-category-header">${cat} <span class="badge badge-neutral">${items.length}</span></div>`;
+    const cardsGrid = document.createElement('div');
+    cardsGrid.className = 'biomarker-charts-grid';
+
+    for (const { b, meta, history, latest, statusClass, statusText, pillClass } of items) {
+      const canvasId = `bmc_${b.id}`;
+      const card = document.createElement('div');
+      card.className = 'biomarker-chart-card';
+      card.innerHTML = `
+        <div class="bm-chart-header">
+          <div>
+            <div class="bm-chart-title">${b.name}</div>
+            <div class="bm-chart-unit">${b.unit || ''}</div>
+          </div>
+          <span class="${pillClass ? 'status-pill ' + pillClass : 'bm-chart-status ' + statusClass}">${statusText}</span>
+        </div>
+        <div class="bm-chart-wrap"><canvas id="${canvasId}"></canvas></div>
+      `;
+      cardsGrid.appendChild(card);
+
+      const labels = history.map(h => new Date(h.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }));
+      requestAnimationFrame(() => {
+        new Chart(document.getElementById(canvasId).getContext('2d'), {
+          type: 'line',
+          data: { labels, datasets: [{
+            data: history.map(h => h.value),
+            borderColor: '#8C7455', backgroundColor: 'rgba(140,116,85,0.08)',
+            borderWidth: 1.5, pointRadius: 3, tension: 0.3, fill: true,
+          }]},
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => `${ctx.parsed.y} ${meta.unit || ''}` } } },
+            scales: {
+              x: { display: false },
+              y: { grid: { color: cc.grid }, ticks: { font: { size: 9 }, color: cc.tick } },
+            }
+          },
+          plugins: [rangeBandPlugin(meta.range_min, meta.range_max)],
+        });
+      });
+    }
+
+    section.appendChild(cardsGrid);
+    grid.appendChild(section);
+  }
+}
+
+// ── Correlation chart ─────────────────────────────────────────
+async function loadCorrelation() {
+  const bid    = document.getElementById('analyticsSelect').value;
+  const metric = document.getElementById('correlateMetric').value;
+  if (!bid) return;
+
+  const { data, meta } = await fetch(`/api/biomarkers/${bid}/correlate?metric=${metric}`).then(r => r.json());
+  const card = document.getElementById('corrCard');
+  if (!data || !data.length) { card.style.display = 'none'; return; }
+
+  card.style.display = '';
+  const metricLabels = { sleep_hrs: 'Sleep (hrs)', resting_hr: 'Resting HR (bpm)', hrv_ms: 'HRV (ms)', steps: 'Steps' };
+  document.getElementById('corrTitle').textContent        = `${meta.biomarker_name} vs ${metricLabels[metric] || metric}`;
+  document.getElementById('corrBioLabel').textContent     = `${meta.biomarker_name} (${meta.biomarker_unit})`;
+  document.getElementById('corrMetricLabel').textContent  = metricLabels[metric] + ' — 30d avg';
+
+  const cc     = chartColors();
+  const labels = data.map(d => new Date(d.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }));
+
+  if (corrChartInst) corrChartInst.destroy();
+  corrChartInst = new Chart(document.getElementById('corrChart').getContext('2d'), {
+    type: 'line',
+    data: { labels, datasets: [
+      { label: meta.biomarker_name, data: data.map(d => d.biomarker),
+        borderColor: '#8C7455', backgroundColor: 'rgba(140,116,85,0.10)',
+        borderWidth: 2, pointRadius: 4, tension: 0.3, yAxisID: 'yBio' },
+      { label: metricLabels[metric], data: data.map(d => d.metric_avg),
+        borderColor: '#3A6B4A', backgroundColor: 'rgba(58,107,74,0.08)',
+        borderWidth: 2, pointRadius: 4, tension: 0.3, yAxisID: 'yMetric', spanGaps: true },
+    ]},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false } },
+      scales: {
+        x:       { grid: { color: cc.grid }, ticks: { font: { size: 10 }, color: cc.tick } },
+        yBio:    { type: 'linear', position: 'left',  grid: { color: cc.grid }, ticks: { font: { size: 10 }, color: '#8C7455' } },
+        yMetric: { type: 'linear', position: 'right', grid: { drawOnChartArea: false }, ticks: { font: { size: 10 }, color: '#3A6B4A' } },
+      }
+    },
+    plugins: [rangeBandPlugin(meta.range_min, meta.range_max)],
+  });
+}
+</script>
+{% endblock %}

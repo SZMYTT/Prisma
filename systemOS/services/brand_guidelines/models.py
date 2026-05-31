@@ -26,6 +26,11 @@ class ColorToken(BaseModel):
     @field_validator("hex")
     @classmethod
     def validate_hex(cls, v: str) -> str:
+        if not isinstance(v, str):
+            raise ValueError("Hex color must be a string")
+        v = v.strip()
+        if v and not v.startswith("#"):
+            v = "#" + v
         # Match standard hex format like #RRGGBB or #RGB
         if not re.match(r"^#[0-9a-fA-F]{3}$|^#[0-9a-fA-F]{6}$", v):
             raise ValueError("Hex color must be in format #RGB or #RRGGBB")

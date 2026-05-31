@@ -1,10 +1,13 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
 import uuid
+import logging
 from .models import BrandBrief, BrandKit
 from .pipeline import BrandPipeline
 from .store import BrandStore
 from .exporter import BrandExporter
+
+logger = logging.getLogger(__name__)
 
 def create_brand_guidelines_router(store: BrandStore) -> APIRouter:
     router = APIRouter(prefix="/brand", tags=["Brand Guidelines"])
@@ -17,32 +20,22 @@ def create_brand_guidelines_router(store: BrandStore) -> APIRouter:
             kit = await pipeline.generate_brand_kit(brief)
             await store.save_kit(kit)
             return kit
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to generate brand kit: {str(e)}")
+        except Exception:
+            logger.exception("Failed to generate brand kit")
+            raise HTTPException(status_code=500, detail="Failed to generate brand kit due to an internal server error")
 
     @router.get("/{brand_id}", response_model=BrandKit)
-    async def get_brand(brand_id: str):
-        """Retrieves a previously generated BrandKit by its UUID string."""
-        # Validate UUID format
-        try:
-            uuid.UUID(brand_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid UUID format")
-            
-        kit = await store.load_kit(brand_id)
+    async def get_brand(brand_id: uuid.UUID):
+        """Retrieves a previously generated BrandKit by its UUID."""
+        kit = await store.load_kit(str(brand_id))
         if kit is None:
             raise HTTPException(status_code=404, detail="Brand kit not found")
         return kit
 
     @router.post("/{brand_id}/export", response_class=HTMLResponse)
-    async def export_brand(brand_id: str):
+    async def export_brand(brand_id: uuid.UUID):
         """Renders the full BrandKit as a self-contained premium dark-mode HTML guidelines page."""
-        try:
-            uuid.UUID(brand_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid UUID format")
-            
-        kit = await store.load_kit(brand_id)
+        kit = await store.load_kit(str(brand_id))
         if kit is None:
             raise HTTPException(status_code=404, detail="Brand kit not found")
             
@@ -50,7 +43,8 @@ def create_brand_guidelines_router(store: BrandStore) -> APIRouter:
             exporter = BrandExporter()
             html_content = exporter.export_brand_kit(kit)
             return HTMLResponse(content=html_content)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to export brand kit: {str(e)}")
+        except Exception:
+            logger.exception("Failed to export brand kit for ID: %s", brand_id)
+            raise HTTPException(status_code=500, detail="Failed to export brand kit due to an internal server error")
 
     return router
