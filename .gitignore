@@ -8,6 +8,13 @@ venv/
 **/venv/
 **/.venv/
 
+# Python cache and compiled bytecode
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
 # Vector stores, databases, and logs
 storage/
 **/storage/
@@ -15,3 +22,16 @@ storage/
 *.log
 .env
 .DS_Store
+
+# Large binary / runtime files
+*.gz
+backfill.log
+import_apple.log
+orchestrator.log
+
+# Xcode build artifacts (keep source, ignore builds)
+HealthOSApp/build/
+HealthOSApp/*.xcodeproj/xcuserdata/
+HealthOSApp/*.xcworkspace/xcuserdata/
+HealthOSApp/DerivedData/
+

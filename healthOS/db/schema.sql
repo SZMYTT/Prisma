@@ -334,6 +334,14 @@ INSERT INTO health.routines (title, category, frequency, interval_days, days_of_
 SELECT 'Clean Kitchen Countertops & Wash Dishes', 'chore', 'daily', 1, NULL, 'Maintain clean kitchen space daily.'
 WHERE NOT EXISTS (SELECT 1 FROM health.routines WHERE title = 'Clean Kitchen Countertops & Wash Dishes');
 
+-- ── Column migrations (idempotent — safe to re-run) ─────────────────────────
+ALTER TABLE health.metrics
+    ADD COLUMN IF NOT EXISTS source VARCHAR(50) NOT NULL DEFAULT 'manual';
+
+ALTER TABLE health.recipes
+    ADD COLUMN IF NOT EXISTS batch_cook  BOOLEAN  NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS portions    SMALLINT NOT NULL DEFAULT 1;
+
 -- ── Readiness scores (Phase 3 expansion) ─────────────────────────────────────
 -- Composite daily score (0-100) combining sleep, HR, HRV, and strength fatigue.
 
@@ -379,10 +387,6 @@ CREATE INDEX IF NOT EXISTS idx_ai_insights_type ON health.ai_insights (type, gen
 
 -- ── Meal plan (weekly planner) ────────────────────────────────────────────────
 
-ALTER TABLE health.recipes
-    ADD COLUMN IF NOT EXISTS batch_cook  BOOLEAN     NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS portions    SMALLINT    NOT NULL DEFAULT 1;
-
 CREATE TABLE IF NOT EXISTS health.meal_plan (
     id          SERIAL      PRIMARY KEY,
     user_id     INT         NOT NULL DEFAULT 1,
@@ -397,6 +401,48 @@ CREATE TABLE IF NOT EXISTS health.meal_plan (
 );
 
 CREATE INDEX IF NOT EXISTS idx_meal_plan_week ON health.meal_plan (user_id, week_start);
+
+-- ── Batch Cook Inventory (Phase A) ────────────────────────────────────────────
+-- Tracks physical cooked/frozen meal batches. Each batch links to a recipe.
+-- Portions decrement when a meal is logged as consumed.
+CREATE TABLE IF NOT EXISTS health.meal_prep_inventory (
+    id               SERIAL       PRIMARY KEY,
+    user_id          INT          NOT NULL DEFAULT 1,
+    recipe_id        INT          REFERENCES health.recipes(id) ON DELETE SET NULL,
+    custom_name      VARCHAR(200),
+    total_portions   SMALLINT     NOT NULL,
+    portions_left    DECIMAL(4,2) NOT NULL,
+    prepared_at      DATE         NOT NULL DEFAULT CURRENT_DATE,
+    expiration_at    DATE,
+    storage_type     VARCHAR(20)  NOT NULL DEFAULT 'freezer' CHECK (storage_type IN ('fridge','freezer')),
+    notes            TEXT,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_meal_prep_available
+    ON health.meal_prep_inventory (user_id, portions_left, expiration_at)
+    WHERE portions_left > 0;
+
+-- ── Link meal_logs to prep inventory ─────────────────────────────────────────
+ALTER TABLE health.meal_logs
+    ADD COLUMN IF NOT EXISTS prep_inventory_id INT REFERENCES health.meal_prep_inventory(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS servings           DECIMAL(4,2) NOT NULL DEFAULT 1.00,
+    ADD COLUMN IF NOT EXISTS kcal              INT,
+    ADD COLUMN IF NOT EXISTS protein_g         DECIMAL(6,2),
+    ADD COLUMN IF NOT EXISTS carbs_g           DECIMAL(6,2),
+    ADD COLUMN IF NOT EXISTS fat_g             DECIMAL(6,2);
+
+-- ── Dynamic macro day templates ───────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS health.macro_day_templates (
+    id               SERIAL       PRIMARY KEY,
+    user_id          INT          NOT NULL DEFAULT 1,
+    name             VARCHAR(50)  NOT NULL,
+    kcal_offset      INT          NOT NULL DEFAULT 0,
+    protein_offset_g DECIMAL(5,2) NOT NULL DEFAULT 0,
+    carbs_offset_g   DECIMAL(5,2) NOT NULL DEFAULT 0,
+    fat_offset_g     DECIMAL(5,2) NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
 
 -- ── Sleep stages (detailed Fitbit sleep data) ─────────────────────────────────
 

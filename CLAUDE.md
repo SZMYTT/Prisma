@@ -1,5 +1,15 @@
 # server-services — Ecosystem Architecture
 
+## ⚡ Active Work Queue — READ THIS FIRST
+
+**Every session**: open `TODO.md` in this directory before doing anything else.  
+Find the **first `[ ]` item**, follow its link to `_tasks/<project>.md` for full context, then execute it.  
+Mark `[/]` before starting. Mark `[x]` only after the `Done when:` condition passes.  
+If Daniel says *"continue with your to-do list"* — this is what he means.
+
+**If asked to plan a new feature or project**: read `_tasks/PLANNING.md` first.
+It contains the exact step template, sizing guide, and authoring rules to follow.
+
 This file is the top-level AI context for the entire `server-services` ecosystem.
 Read this before touching any project in this directory.
 
@@ -52,9 +62,10 @@ server-services/
 │     Workspaces: candles, cars, property, nursing_massage, food_brand
 │     Orchestrator delegates to systemOS agents for code/research/skill tasks
 │
-├── healthOS/       port 4002  ← Personal health OS (nutrition, training, biomarkers, planner)
+├── healthOS/       port 4002  ← Personal health OS (Fitbit Air sync, Apple Health import, strength logging, nutrition/meal planner, readiness score, AI coaching)
 │     DB schema: health.* in systemos-postgres
 │     Stack: FastAPI + Jinja2 + Chart.js + Forest Cream design system
+│     Fitbit OAuth2 live at /api/fitbit/callback — daily sync at 04:00 UTC
 │
 ├── nnlos/       port 4000  ← NNL procurement ops (MRP Easy mirror, POs, replenishment)
 ├── vendorOS/               ← NNL vendor strategy (audit, samples, risk, disposal)

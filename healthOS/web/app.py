@@ -6,6 +6,7 @@ import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, date, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -17,16 +18,23 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from fastapi import Depends
 from db import get_conn
 from services.openfoodfacts import lookup_barcode
 from services import fitbit as fitbit_svc
 from services import notifications as notif_svc
 from services.sync import sync_vitals_today
 from services.shopping import generate_weekly_shopping_list
+from services.readiness import calculate_readiness
+from services.ai_coach import chat as ai_chat, generate_weekly_summary, detect_patterns, get_recommendations
+from services.meal_planner import (
+    get_meal_plan, upsert_meal, delete_meal,
+    get_prep_cook_list, get_shopping_list, get_week_start,
+)
+from services.inventory import add_batch, consume_portion, get_available, get_expiring_soon
+from services.nutrition_optimizer import get_todays_targets
 from mcp.context_generator import generate_context_last_7_days
-
-sys.path.insert(0, '/home/szmyt/server-services')
-from systemOS.services.queue import add_task
+from middleware.auth import require_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +48,32 @@ async def lifespan(app: FastAPI):
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
     from apscheduler.triggers.cron import CronTrigger
 
+    async def _daily_sync_and_readiness():
+        await sync_vitals_today()
+        try:
+            from db import get_conn as _gc
+            with _gc() as conn:
+                calculate_readiness(conn)
+        except Exception as exc:
+            logger.error("[SCHEDULER] Readiness calculation failed: %s", exc)
+
     scheduler = AsyncIOScheduler()
-    scheduler.add_job(sync_vitals_today, CronTrigger(hour=4, minute=0),
+    scheduler.add_job(_daily_sync_and_readiness, CronTrigger(hour=4, minute=15),
                       id="daily_vitals_sync", replace_existing=True)
+    async def _weekly_ai_summary():
+        try:
+            from db import get_conn as _gc
+            with _gc() as conn:
+                await generate_weekly_summary(conn)
+        except Exception as exc:
+            logger.error("[SCHEDULER] Weekly AI summary failed: %s", exc)
+
     scheduler.add_job(notif_svc.check_meal_nudge, CronTrigger(hour=13, minute=5),
                       id="meal_nudge", replace_existing=True)
+    scheduler.add_job(_weekly_ai_summary, CronTrigger(day_of_week="sun", hour=8, minute=0),
+                      id="weekly_ai_summary", replace_existing=True)
     scheduler.start()
-    logger.info("[SCHEDULER] Started — daily sync at 04:00, meal nudge at 13:05")
+    logger.info("[SCHEDULER] Started — vitals+readiness at 04:15, meal nudge 13:05, AI summary Sun 08:00")
     yield
     scheduler.shutdown()
 
@@ -105,13 +132,69 @@ def root():
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard(request: Request):
     latest = _latest_weight()
-    stats = _weight_stats(30)
+    stats  = _weight_stats(30)
+
+    # Readiness score
+    readiness = None
+    with get_conn() as conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT score, sleep_factor, hr_factor, hrv_factor, strength_fatigue_factor
+                    FROM health.readiness_scores
+                    WHERE user_id = 1 AND date = CURRENT_DATE
+                """)
+                row = cur.fetchone()
+            if row:
+                readiness = {
+                    "score":            row[0],
+                    "sleep_factor":     row[1],
+                    "hr_factor":        row[2],
+                    "hrv_factor":       row[3],
+                    "strength_factor":  row[4],
+                    "label":            _readiness_label(row[0]),
+                    "color":            _readiness_color(row[0]),
+                }
+            else:
+                r = calculate_readiness(conn)
+                readiness = {**r, "label": _readiness_label(r["score"]),
+                             "color": _readiness_color(r["score"])}
+        except Exception as exc:
+            logger.warning("[DASHBOARD] readiness fetch failed: %s", exc)
+
+    # Today's meal plan
+    today_meals = []
+    with get_conn() as conn:
+        try:
+            ws = get_week_start()
+            plan = get_meal_plan(conn, ws)
+            today_dow = date.today().weekday()
+            today_meals = [m for m in plan if m["day_of_week"] == today_dow]
+        except Exception:
+            pass
+
     return templates.TemplateResponse("dashboard.html", {
-        "request":  request,
-        "latest":   latest,
-        "stats":    stats,
-        "page":     "vitals",
+        "request":     request,
+        "latest":      latest,
+        "stats":       stats,
+        "readiness":   readiness,
+        "today_meals": today_meals,
+        "page":        "vitals",
     })
+
+
+def _readiness_label(score: int) -> str:
+    if score >= 85: return "Excellent"
+    if score >= 70: return "Good"
+    if score >= 55: return "Moderate"
+    if score >= 40: return "Low"
+    return "Recovery Day"
+
+
+def _readiness_color(score: int) -> str:
+    if score >= 70: return "var(--c-success)"
+    if score >= 50: return "var(--c-gold-dark)"
+    return "var(--c-error)"
 
 
 # ── API ───────────────────────────────────────────────────────────────────────
@@ -195,7 +278,44 @@ def metric_history(metric_type: str = "weight", days: int = 30):
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "service": "healthOS", "version": "3.0.0"}
+    return {"status": "ok", "service": "healthOS", "version": "4.0.0"}
+
+
+@app.get("/api/readiness/today")
+def api_readiness_today():
+    """Return today's readiness score, recalculating if not yet computed."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT score, sleep_factor, hr_factor, hrv_factor, strength_fatigue_factor
+                FROM health.readiness_scores
+                WHERE user_id = 1 AND date = CURRENT_DATE
+            """)
+            row = cur.fetchone()
+
+        if row:
+            return {
+                "date":             date.today().isoformat(),
+                "score":            row[0],
+                "sleep_factor":     row[1],
+                "hr_factor":        row[2],
+                "hrv_factor":       row[3],
+                "strength_factor":  row[4],
+            }
+
+        # Not yet calculated today — compute now
+        result = calculate_readiness(conn)
+        conn.commit()
+        return result
+
+
+@app.post("/api/readiness/calculate")
+def api_readiness_calculate():
+    """Force-recalculate today's readiness score."""
+    with get_conn() as conn:
+        result = calculate_readiness(conn)
+        conn.commit()
+    return result
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -793,39 +913,81 @@ def chat_page(request: Request):
 @app.post("/api/chat")
 async def api_chat(request: Request):
     body = await request.json()
-    msg = body.get("message")
-    
-    # We enqueue a task to SystemOS comms.py
+    msg = (body.get("message") or "").strip()
+    if not msg:
+        return JSONResponse({"reply": "Please send a message."})
     try:
-        task_id = await add_task(
-            workspace="healthos",
-            user="daniel",
-            task_type="comms",
-            risk_level="none",
-            module="coach",
-            input=msg,
-            trigger_type="manual",
-            queue_lane="fast"
-        )
-        
-        # Approve task so runner picks it up
-        from systemOS.services.queue import approve_task, get_task
-        await approve_task(task_id, "daniel")
-        
-        # Poll for completion (max 30s)
-        import asyncio
-        for _ in range(30):
-            await asyncio.sleep(1)
-            t = await get_task(task_id)
-            if t and t.get("status") == "done":
-                return JSONResponse({"reply": t.get("output", "No response.")})
-            elif t and t.get("status") == "failed":
-                return JSONResponse({"reply": "Agent failed to process your request."})
-                
-        return JSONResponse({"reply": "Request timed out waiting for agent."})
-    except Exception as e:
-        logger.error(f"[CHAT] Error: {e}")
-        return JSONResponse({"reply": "Sorry, I'm having trouble connecting right now."})
+        with get_conn() as conn:
+            reply = await ai_chat(conn, msg)
+            conn.commit()
+        return JSONResponse({"reply": reply})
+    except Exception as exc:
+        logger.error("[CHAT] Error: %s", exc)
+        return JSONResponse({"reply": "Sorry, I couldn't connect to the AI. Is Ollama running?"})
+
+
+@app.get("/api/ai/insights")
+def api_ai_insights(limit: int = 10):
+    """Return recent AI insights (weekly summaries, patterns, recommendations)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, type, content, metadata, generated_at
+                FROM health.ai_insights
+                WHERE user_id = 1
+                ORDER BY generated_at DESC
+                LIMIT %s
+            """, (min(limit, 50),))
+            rows = cur.fetchall()
+    return JSONResponse([
+        {
+            "id":           r[0],
+            "type":         r[1],
+            "content":      r[2],
+            "metadata":     r[3],
+            "generated_at": r[4].isoformat(),
+        }
+        for r in rows
+    ])
+
+
+@app.post("/api/ai/weekly-summary")
+async def api_ai_weekly_summary():
+    """Manually trigger a weekly AI summary."""
+    try:
+        with get_conn() as conn:
+            text = await generate_weekly_summary(conn)
+            conn.commit()
+        return JSONResponse({"summary": text})
+    except Exception as exc:
+        logger.error("[AI] Weekly summary error: %s", exc)
+        return JSONResponse({"error": str(exc)}, status_code=500)
+
+
+@app.get("/api/ai/patterns")
+def api_ai_patterns():
+    """Detect and return statistical patterns in health data."""
+    try:
+        with get_conn() as conn:
+            patterns = detect_patterns(conn)
+            conn.commit()
+        return JSONResponse({"patterns": patterns})
+    except Exception as exc:
+        logger.error("[AI] Pattern detection error: %s", exc)
+        return JSONResponse({"patterns": [], "error": str(exc)})
+
+
+@app.get("/api/ai/recommendations")
+async def api_ai_recommendations():
+    """Return today's health recommendations."""
+    try:
+        with get_conn() as conn:
+            recs = await get_recommendations(conn)
+            conn.commit()
+        return JSONResponse({"recommendations": recs})
+    except Exception as exc:
+        logger.error("[AI] Recommendations error: %s", exc)
+        return JSONResponse({"recommendations": [], "error": str(exc)})
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1212,151 +1374,63 @@ async def clear_workout_slot(request: Request):
     return JSONResponse({"ok": True})
 
 
-# ── Meal Plan ──────────────────────────────────────────────────────────────────
+# ── Meal Plan (updated — uses health.meal_plan table) ─────────────────────────
 
 @app.get("/api/planner/meal")
-def get_meal_plan(week_start: str):
+def api_get_meal_plan(week: Optional[str] = None):
+    """Get the meal plan for a given week (ISO Monday date, defaults to this week)."""
+    from datetime import datetime
+    ws = datetime.strptime(week, "%Y-%m-%d").date() if week else get_week_start()
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            # Upsert plan shell
-            cur.execute("""
-                INSERT INTO health.meal_plans (week_start) VALUES (%s)
-                ON CONFLICT (user_id, week_start) DO NOTHING
-                RETURNING id
-            """, (week_start,))
-            row = cur.fetchone()
-            if row:
-                plan_id = row[0]
-            else:
-                cur.execute("SELECT id FROM health.meal_plans WHERE user_id=1 AND week_start=%s", (week_start,))
-                plan_id = cur.fetchone()[0]
-
-            cur.execute("""
-                SELECT e.id, e.day_of_week, e.meal_type, e.recipe_id, r.name AS recipe_name,
-                       e.custom_name, e.servings, e.kcal, e.protein_g, e.carbs_g, e.fat_g
-                FROM health.meal_plan_entries e
-                LEFT JOIN health.recipes r ON r.id = e.recipe_id
-                WHERE e.plan_id = %s ORDER BY e.day_of_week, e.meal_type
-            """, (plan_id,))
-            entries = cur.fetchall()
-
-    return JSONResponse({
-        "plan_id": plan_id,
-        "entries": [{
-            "id": e[0], "day": e[1], "meal_type": e[2],
-            "recipe_id": e[3], "recipe_name": e[4],
-            "custom_name": e[5], "servings": float(e[6]),
-            "kcal": e[7], "protein_g": float(e[8]) if e[8] else None,
-            "carbs_g": float(e[9]) if e[9] else None,
-            "fat_g": float(e[10]) if e[10] else None,
-        } for e in entries]
-    })
+        entries = get_meal_plan(conn, ws)
+    return JSONResponse({"week_start": str(ws), "entries": entries})
 
 
-@app.post("/api/planner/meal/entry")
-async def add_meal_plan_entry(request: Request):
+@app.post("/api/planner/meal")
+async def api_upsert_meal(request: Request):
+    """Add or replace a meal slot."""
+    from datetime import datetime
     body = await request.json()
-    plan_id     = body["plan_id"]
-    day         = body["day_of_week"]
-    meal_type   = body["meal_type"]
-    recipe_id   = body.get("recipe_id")
-    custom_name = body.get("custom_name", "")
-    servings    = float(body.get("servings", 1))
-    kcal        = body.get("kcal")
-    protein_g   = body.get("protein_g")
-    carbs_g     = body.get("carbs_g")
-    fat_g       = body.get("fat_g")
-
-    # If recipe_id given, calculate macros from recipe_ingredients × servings
-    if recipe_id:
-        with get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    SELECT
-                        ROUND(SUM(ri.quantity_g * i.kcal / 100.0 * %s))::int,
-                        ROUND(SUM(ri.quantity_g * i.protein_g / 100.0 * %s)::numeric, 1),
-                        ROUND(SUM(ri.quantity_g * i.carbs_g / 100.0 * %s)::numeric, 1),
-                        ROUND(SUM(ri.quantity_g * i.fat_g / 100.0 * %s)::numeric, 1)
-                    FROM health.recipe_ingredients ri
-                    JOIN health.ingredients i ON i.id = ri.ingredient_id
-                    WHERE ri.recipe_id = %s
-                """, (servings, servings, servings, servings, recipe_id))
-                row = cur.fetchone()
-                if row and row[0]:
-                    kcal, protein_g, carbs_g, fat_g = row
-
+    ws = datetime.strptime(body["week_start"], "%Y-%m-%d").date()
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                INSERT INTO health.meal_plan_entries
-                    (plan_id, day_of_week, meal_type, recipe_id, custom_name, servings, kcal, protein_g, carbs_g, fat_g)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
-            """, (plan_id, day, meal_type, recipe_id or None, custom_name or None,
-                  servings, kcal, protein_g, carbs_g, fat_g))
-            new_id = cur.fetchone()[0]
+        row_id = upsert_meal(
+            conn,
+            week_start=ws,
+            day_of_week=int(body["day_of_week"]),
+            meal_type=body["meal_type"],
+            recipe_id=body.get("recipe_id"),
+            free_text=body.get("free_text"),
+            servings=float(body.get("servings", 1)),
+            notes=body.get("notes"),
+        )
+    return JSONResponse({"id": row_id}, status_code=201)
 
-    return JSONResponse({"id": new_id, "kcal": kcal, "protein_g": protein_g,
-                         "carbs_g": carbs_g, "fat_g": fat_g}, status_code=201)
 
-
-@app.delete("/api/planner/meal/entry/{entry_id}")
-def delete_meal_plan_entry(entry_id: int):
+@app.delete("/api/planner/meal/{meal_id}")
+def api_delete_meal(meal_id: int):
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM health.meal_plan_entries WHERE id = %s", (entry_id,))
-    return JSONResponse({"ok": True})
+        ok = delete_meal(conn, meal_id)
+    return JSONResponse({"ok": ok})
 
-
-# ── Meal Prep — shopping list aggregation ──────────────────────────────────────
 
 @app.get("/api/planner/prep")
-def meal_prep_list(week_start: str):
-    """
-    Aggregate all recipe ingredients from the week's meal plan into a
-    consolidated shopping list, accounting for servings multiplier.
-    """
+def api_prep_cook_list(week: Optional[str] = None):
+    """Batch-cook recipes for the week."""
+    from datetime import datetime
+    ws = datetime.strptime(week, "%Y-%m-%d").date() if week else get_week_start()
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM health.meal_plans WHERE user_id=1 AND week_start=%s", (week_start,))
-            row = cur.fetchone()
-            if not row:
-                return JSONResponse({"items": [], "days": []})
-            plan_id = row[0]
+        items = get_prep_cook_list(conn, ws)
+    return JSONResponse({"week_start": str(ws), "items": items})
 
-            # Aggregated ingredients from recipes
-            cur.execute("""
-                SELECT i.name, i.unit, SUM(ri.quantity_g * e.servings)::float AS total_g,
-                       i.kcal, i.protein_g, i.carbs_g, i.fat_g
-                FROM health.meal_plan_entries e
-                JOIN health.recipe_ingredients ri ON ri.recipe_id = e.recipe_id
-                JOIN health.ingredients i ON i.id = ri.ingredient_id
-                WHERE e.plan_id = %s AND e.recipe_id IS NOT NULL
-                GROUP BY i.id, i.name, i.unit, i.kcal, i.protein_g, i.carbs_g, i.fat_g
-                ORDER BY i.name
-            """, (plan_id,))
-            items = cur.fetchall()
 
-            # Per-day macro totals
-            cur.execute("""
-                SELECT day_of_week,
-                       SUM(kcal)::int, SUM(protein_g)::float,
-                       SUM(carbs_g)::float, SUM(fat_g)::float
-                FROM health.meal_plan_entries
-                WHERE plan_id = %s
-                GROUP BY day_of_week ORDER BY day_of_week
-            """, (plan_id,))
-            days = cur.fetchall()
-
-    return JSONResponse({
-        "items": [{"name": r[0], "unit": r[1], "total_g": round(r[2], 1),
-                   "kcal_per100": r[3], "protein_per100": float(r[4]) if r[4] else None,
-                   "carbs_per100": float(r[5]) if r[5] else None,
-                   "fat_per100": float(r[6]) if r[6] else None}
-                  for r in items],
-        "days": [{"day": r[0], "kcal": r[1], "protein_g": round(r[2],1) if r[2] else 0,
-                  "carbs_g": round(r[3],1) if r[3] else 0, "fat_g": round(r[4],1) if r[4] else 0}
-                 for r in days],
-    })
+@app.get("/api/planner/shopping")
+def api_shopping_list(week: Optional[str] = None):
+    """Aggregated ingredient shopping list for the week's meal plan."""
+    from datetime import datetime
+    ws = datetime.strptime(week, "%Y-%m-%d").date() if week else get_week_start()
+    with get_conn() as conn:
+        items = get_shopping_list(conn, ws)
+    return JSONResponse({"week_start": str(ws), "items": items})
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1984,3 +2058,383 @@ async def test_notification():
         body="Test notification — your setup is working.",
     )
     return JSONResponse({"sent": ok})
+
+
+# =============================================================================
+# API v1 — Authenticated REST API for Swift iPhone app (via Tailscale)
+# All routes require: Authorization: Bearer <API_KEY>
+# =============================================================================
+
+@app.get("/api/v1/dashboard/today", dependencies=[Depends(require_api_key)])
+def v1_dashboard_today():
+    """Complete today snapshot: readiness, key metrics, sleep, meal plan."""
+    today = date.today()
+
+    with get_conn() as conn:
+        # Readiness
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT score, sleep_factor, hr_factor, hrv_factor, strength_fatigue_factor
+                FROM health.readiness_scores WHERE user_id = 1 AND date = %s
+            """, (today,))
+            r_row = cur.fetchone()
+
+        readiness = None
+        if r_row:
+            readiness = {
+                "score": r_row[0], "sleep_factor": r_row[1],
+                "hr_factor": r_row[2], "hrv_factor": r_row[3],
+                "strength_factor": r_row[4],
+            }
+
+        # Key metrics
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT metric_type, AVG(value)::numeric(8,2), unit
+                FROM health.metrics
+                WHERE user_id = 1 AND DATE(created_at) = %s
+                GROUP BY metric_type, unit
+            """, (today,))
+            metrics = {r[0]: {"value": float(r[1]), "unit": r[2]} for r in cur.fetchall()}
+
+        # Sleep session
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT duration_mins, efficiency, deep_mins, rem_mins, sleep_score
+                FROM health.sleep_sessions WHERE user_id = 1 AND date = %s LIMIT 1
+            """, (today - timedelta(days=1),))
+            s_row = cur.fetchone()
+        sleep = None
+        if s_row:
+            sleep = {
+                "duration_mins": s_row[0], "efficiency": s_row[1],
+                "deep_mins": s_row[2], "rem_mins": s_row[3], "score": s_row[4],
+            }
+
+        # Today's meal plan
+        ws = get_week_start(today)
+        plan = get_meal_plan(conn, ws)
+        today_meals = [m for m in plan if m["day_of_week"] == today.weekday()]
+
+    return JSONResponse({
+        "date":       today.isoformat(),
+        "readiness":  readiness,
+        "metrics":    metrics,
+        "sleep":      sleep,
+        "meals":      today_meals,
+    })
+
+
+@app.get("/api/v1/metrics", dependencies=[Depends(require_api_key)])
+def v1_metrics(metric_type: str = "weight", days: int = 30):
+    """Return metric history for a given type."""
+    days = min(max(days, 1), 365)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT DATE(created_at) AS d, AVG(value)::numeric(8,2), unit
+                FROM health.metrics
+                WHERE user_id = 1 AND metric_type = %s
+                AND created_at >= NOW() - INTERVAL '%s days'
+                GROUP BY d, unit ORDER BY d ASC
+            """, (metric_type, days))
+            rows = cur.fetchall()
+    return JSONResponse({
+        "metric_type": metric_type,
+        "data": [{"date": str(r[0]), "value": float(r[1]), "unit": r[2]} for r in rows],
+    })
+
+
+@app.post("/api/v1/metrics", dependencies=[Depends(require_api_key)])
+async def v1_log_metric(request: Request):
+    """Log a metric from iPhone (weight, mood, water, etc.)."""
+    body = await request.json()
+    metric_type = (body.get("metric_type") or "").strip()
+    unit        = (body.get("unit") or "").strip()
+    try:
+        value = float(body["value"])
+    except (KeyError, TypeError, ValueError):
+        return JSONResponse({"error": "value required and must be a number"}, status_code=422)
+    if not metric_type or not unit:
+        return JSONResponse({"error": "metric_type and unit required"}, status_code=422)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO health.metrics (metric_type, value, unit, note, source)
+                VALUES (%s, %s, %s, %s, 'manual') RETURNING id, created_at
+            """, (metric_type, value, unit, body.get("note")))
+            row = cur.fetchone()
+    return JSONResponse({"id": row[0], "created_at": row[1].isoformat()}, status_code=201)
+
+
+@app.get("/api/v1/readiness/today", dependencies=[Depends(require_api_key)])
+def v1_readiness_today():
+    """Today's readiness score."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT score, sleep_factor, hr_factor, hrv_factor, strength_fatigue_factor
+                FROM health.readiness_scores WHERE user_id = 1 AND date = CURRENT_DATE
+            """)
+            row = cur.fetchone()
+        if not row:
+            result = calculate_readiness(conn)
+            conn.commit()
+            return JSONResponse(result)
+    return JSONResponse({
+        "score": row[0], "sleep_factor": row[1],
+        "hr_factor": row[2], "hrv_factor": row[3], "strength_factor": row[4],
+    })
+
+
+@app.get("/api/v1/meal-plan/week", dependencies=[Depends(require_api_key)])
+def v1_meal_plan_week(week: Optional[str] = None):
+    """This week's meal plan."""
+    from datetime import datetime as dt
+    ws = dt.strptime(week, "%Y-%m-%d").date() if week else get_week_start()
+    with get_conn() as conn:
+        entries = get_meal_plan(conn, ws)
+    return JSONResponse({"week_start": str(ws), "entries": entries})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Batch Cook Inventory API
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.get("/api/inventory")
+def list_inventory():
+    """Return all available batch-cooked meals with macros per serving."""
+    with get_conn() as conn:
+        return JSONResponse(get_available(conn))
+
+
+@app.post("/api/inventory", status_code=201)
+async def create_inventory_batch(request: Request):
+    """
+    Log a new batch-cook event.
+    Body: { recipe_id?, custom_name?, portions, storage_type? ('fridge'|'freezer'), notes? }
+    """
+    body = await request.json()
+    portions = body.get("portions")
+    if not portions or int(portions) < 1:
+        return JSONResponse({"error": "portions must be >= 1"}, status_code=422)
+    with get_conn() as conn:
+        inv_id = add_batch(
+            conn,
+            recipe_id=body.get("recipe_id"),
+            portions=int(portions),
+            storage_type=body.get("storage_type", "freezer"),
+            custom_name=body.get("custom_name"),
+            notes=body.get("notes"),
+        )
+        conn.commit()
+    return JSONResponse({"id": inv_id}, status_code=201)
+
+
+@app.post("/api/inventory/{inventory_id}/consume", status_code=200)
+async def consume_inventory(inventory_id: int, request: Request):
+    """
+    Mark N servings consumed from inventory. Logs to health.meal_logs with macros.
+    Body: { servings?, meal_type? }
+    """
+    body = await request.json()
+    servings = float(body.get("servings", 1.0))
+    meal_type = body.get("meal_type", "meal")
+
+    with get_conn() as conn:
+        try:
+            result = consume_portion(conn, inventory_id, servings)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+
+        available = get_available(conn)
+        item = next((i for i in available if i["id"] == inventory_id), None)
+        macros = item["macros_per_serving"] if item else {}
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO health.meal_logs
+                    (user_id, prep_inventory_id, meal_type, servings, kcal, protein_g, carbs_g, fat_g)
+                VALUES (1, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id, consumed_at
+                """,
+                (
+                    inventory_id, meal_type, servings,
+                    round(macros.get("kcal", 0) * servings) if macros else None,
+                    round(macros.get("protein_g", 0) * servings, 1) if macros else None,
+                    round(macros.get("carbs_g", 0) * servings, 1) if macros else None,
+                    round(macros.get("fat_g", 0) * servings, 1) if macros else None,
+                ),
+            )
+            log_row = cur.fetchone()
+        conn.commit()
+
+    # Fire-and-forget Fitbit food log sync (non-blocking — failure is OK)
+    if item:
+        kcal = round(macros.get("kcal", 0) * servings)
+        if kcal > 0:
+            import asyncio
+            asyncio.create_task(
+                fitbit_svc.log_food_to_fitbit(conn, item.get("name", "Prepped Meal"), kcal, meal_type)
+            )
+
+    return JSONResponse({
+        "meal_log_id": log_row[0],
+        "consumed_at": log_row[1].isoformat(),
+        **result,
+    })
+
+
+@app.get("/api/inventory/expiring")
+def expiring_inventory():
+    """Return fridge items expiring within 2 days."""
+    with get_conn() as conn:
+        return JSONResponse(get_expiring_soon(conn))
+
+
+@app.get("/api/v1/inventory", dependencies=[Depends(require_api_key)])
+def v1_list_inventory():
+    with get_conn() as conn:
+        return JSONResponse(get_available(conn))
+
+
+@app.post("/api/v1/inventory", dependencies=[Depends(require_api_key)], status_code=201)
+async def v1_create_inventory(request: Request):
+    return await create_inventory_batch(request)
+
+
+@app.post("/api/v1/inventory/{inventory_id}/consume", dependencies=[Depends(require_api_key)])
+async def v1_consume_inventory(inventory_id: int, request: Request):
+    return await consume_inventory(inventory_id, request)
+
+
+@app.post("/api/v1/workouts", dependencies=[Depends(require_api_key)])
+async def v1_log_workout(request: Request):
+    """Log a strength session (name + sets array) from iPhone."""
+    body = await request.json()
+    name = body.get("name", "Workout")
+    sets = body.get("sets", [])
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            # Create workout log
+            cur.execute("""
+                INSERT INTO health.workout_logs (user_id, name, started_at)
+                VALUES (1, %s, NOW()) RETURNING id
+            """, (name,))
+            log_id = cur.fetchone()[0]
+
+            for i, s in enumerate(sets, 1):
+                exercise_name = s.get("exercise", "")
+                # Upsert exercise
+                cur.execute("""
+                    INSERT INTO health.exercises (name)
+                    VALUES (%s) ON CONFLICT DO NOTHING RETURNING id
+                """, (exercise_name,))
+                ex_row = cur.fetchone()
+                if not ex_row:
+                    cur.execute("SELECT id FROM health.exercises WHERE name = %s", (exercise_name,))
+                    ex_row = cur.fetchone()
+                if not ex_row:
+                    continue
+                exercise_id = ex_row[0]
+                cur.execute("""
+                    INSERT INTO health.workout_sets
+                        (log_id, exercise_id, set_number, weight, reps, rir)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                """, (log_id, exercise_id, i,
+                      s.get("weight"), s.get("reps"), s.get("rir")))
+
+            cur.execute("""
+                UPDATE health.workout_logs SET finished_at = NOW() WHERE id = %s
+            """, (log_id,))
+
+    return JSONResponse({"log_id": log_id}, status_code=201)
+
+
+@app.post("/api/v1/ai/chat", dependencies=[Depends(require_api_key)])
+async def v1_ai_chat(request: Request):
+    """AI health coach chat for iPhone."""
+    body = await request.json()
+    msg = (body.get("message") or "").strip()
+    if not msg:
+        return JSONResponse({"reply": "Please send a message."})
+    try:
+        with get_conn() as conn:
+            reply = await ai_chat(conn, msg)
+            conn.commit()
+        return JSONResponse({"reply": reply})
+    except Exception as exc:
+        logger.error("[V1 CHAT] %s", exc)
+        return JSONResponse({"reply": "AI unavailable right now."})
+
+
+@app.get("/api/v1/insights/latest", dependencies=[Depends(require_api_key)])
+def v1_insights_latest(limit: int = 5):
+    """Latest AI insights (summaries, patterns, recommendations)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT type, content, generated_at
+                FROM health.ai_insights WHERE user_id = 1
+                ORDER BY generated_at DESC LIMIT %s
+            """, (min(limit, 20),))
+            rows = cur.fetchall()
+    return JSONResponse([
+        {"type": r[0], "content": r[1], "generated_at": r[2].isoformat()}
+        for r in rows
+    ])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Dynamic Macro Targets
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─────────────────────────────────────────────────────────────────────────────
+# v1 Workout routes (mirrors of /api/* routes — authenticated for Swift app)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.get("/api/v1/exercises", dependencies=[Depends(require_api_key)])
+def v1_list_exercises():
+    return list_exercises()
+
+
+@app.get("/api/v1/exercises/{exercise_id}/history", dependencies=[Depends(require_api_key)])
+def v1_exercise_history(exercise_id: int, limit: int = 5):
+    return exercise_history(exercise_id, limit)
+
+
+@app.get("/api/v1/templates", dependencies=[Depends(require_api_key)])
+def v1_list_templates():
+    return list_templates()
+
+
+@app.post("/api/v1/workouts/start", dependencies=[Depends(require_api_key)], status_code=201)
+async def v1_start_workout(request: Request):
+    return await start_workout(request)
+
+
+@app.post("/api/v1/workouts/{log_id}/sets", dependencies=[Depends(require_api_key)], status_code=201)
+async def v1_log_set(log_id: int, request: Request):
+    return await log_set(log_id, request)
+
+
+@app.put("/api/v1/workouts/{log_id}/finish", dependencies=[Depends(require_api_key)])
+async def v1_finish_workout(log_id: int):
+    return await finish_workout(log_id)
+
+
+@app.get("/api/macros/today")
+def macros_today():
+    """Today's effective macro targets vs consumed (web — no auth required)."""
+    with get_conn() as conn:
+        return JSONResponse(get_todays_targets(conn))
+
+
+@app.get("/api/v1/macros/today", dependencies=[Depends(require_api_key)])
+def v1_macros_today():
+    """Today's effective macro targets vs consumed. Core Swift app dashboard endpoint."""
+    with get_conn() as conn:
+        return JSONResponse(get_todays_targets(conn))

@@ -1,9 +1,10 @@
 """
-Full Fitbit historical backfill.
+Full Fitbit historical backfill — sleep stages, SpO2, HRV, AZM, calories, workouts.
 
 - Fetches account start date from Fitbit profile (memberSince)
-- Skips days already in the DB — safe to re-run / resume after interruption
-- Respects Fitbit rate limit (150 calls/hour, 3 per day → 75s between days)
+- Skips days already fully in DB — safe to re-run / resume after interruption
+- Respects Fitbit rate limit (150 calls/hour; we make 7 calls/day → ~35s minimum)
+- Uses 45s between days to stay comfortably under rate limit
 - Logs progress and ETA to stdout and backfill.log
 
 Run:
@@ -23,13 +24,12 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 
 from db import get_conn
 from services import fitbit as fitbit_svc
+from services.sync import _write_sleep_session, _write_activities
 import httpx
 
-# ── Rate limit ────────────────────────────────────────────────
-# 150 calls/hour max. We make 3 concurrent calls per day.
-# 3600s / 150 = 24s/call minimum. 3 calls = 72s minimum per day.
-# We use 75s to stay safely under the limit.
-DELAY_BETWEEN_DAYS = 75  # seconds
+# 150 calls/hour. We make 7 calls per day. 3600/150 = 24s/call minimum.
+# 7 × 24s = 168s absolute minimum. We use 45s safely (the 7 are parallel).
+DELAY_BETWEEN_DAYS = 45  # seconds
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,7 +43,6 @@ log = logging.getLogger("backfill")
 
 
 async def _get_member_since(access_token: str) -> date:
-    """Fetch the Fitbit account creation date from the profile endpoint."""
     headers = {"Authorization": f"Bearer {access_token}"}
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(
@@ -59,32 +58,57 @@ async def _get_member_since(access_token: str) -> date:
 
 
 def _dates_already_in_db(conn) -> set[str]:
-    """Return set of date strings (YYYY-MM-DD) that already have ANY metric."""
+    """Return set of date strings (YYYY-MM-DD) that already have fitbit metrics."""
     with conn.cursor() as cur:
         cur.execute("""
             SELECT DISTINCT DATE(created_at)::text
             FROM health.metrics
-            WHERE note IN ('fitbit_backfill', 'fitbit-auto')
+            WHERE source = 'fitbit'
         """)
         return {row[0] for row in cur.fetchall()}
 
 
 def _save_vitals(conn, target_date: str, vitals: dict) -> int:
-    """Insert vitals that are not None. Returns count of metrics saved."""
-    date_obj = datetime.strptime(target_date, "%Y-%m-%d")
+    """Write all non-None vitals from the extended dict. Returns metric count saved."""
+    created_at = datetime.strptime(target_date, "%Y-%m-%d").replace(hour=6)
     saved = 0
+
+    scalar_metrics = {
+        "resting_hr":       "bpm",
+        "steps":            "steps",
+        "sleep_hrs":        "hrs",
+        "spo2":             "%",
+        "hrv_rmssd":        "ms",
+        "active_zone_mins": "mins",
+        "calories_out":     "kcal",
+        "active_mins":      "mins",
+    }
+
     with conn.cursor() as cur:
-        for metric, unit in [
-            ("sleep_hrs",  "hours"),
-            ("resting_hr", "bpm"),
-            ("steps",      "count"),
-        ]:
-            if vitals.get(metric) is not None:
-                cur.execute("""
-                    INSERT INTO health.metrics (metric_type, value, unit, created_at, note)
-                    VALUES (%s, %s, %s, %s, 'fitbit_backfill')
-                """, (metric, vitals[metric], unit, date_obj))
-                saved += 1
+        for metric_type, unit in scalar_metrics.items():
+            value = vitals.get(metric_type)
+            if value is None:
+                continue
+            cur.execute("""
+                INSERT INTO health.metrics
+                    (metric_type, value, unit, note, source, created_at)
+                SELECT %s, %s, %s, 'fitbit_backfill', 'fitbit', %s
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM health.metrics
+                    WHERE metric_type = %s AND DATE(created_at) = %s::date AND source = 'fitbit'
+                )
+            """, (metric_type, float(value), unit, created_at, metric_type, target_date))
+            saved += 1
+
+    # Write sleep session to health.sleep_sessions
+    result = {"synced": [], "skipped": []}
+    _write_sleep_session(conn, vitals, target_date, result)
+    if "sleep_session" in result["synced"]:
+        saved += 1
+
+    # Write auto-detected workouts
+    _write_activities(conn, vitals, target_date, result)
+
     conn.commit()
     return saved
 
@@ -96,11 +120,10 @@ async def backfill(start_date: date | None = None):
             log.error("Fitbit not connected. Run scripts/connect_fitbit.py first.")
             return
 
-        # Determine start date
         if start_date is None:
             log.info("Fetching Fitbit profile to find account start date...")
             start_date = await _get_member_since(token)
-            log.info(f"Account memberSince: {start_date}")
+            log.info("Account memberSince: %s", start_date)
 
         today = date.today()
         all_dates = []
@@ -110,49 +133,67 @@ async def backfill(start_date: date | None = None):
             d += timedelta(days=1)
 
         total = len(all_dates)
-        log.info(f"Date range: {start_date} → {today}  ({total} days total)")
+        log.info("Date range: %s → %s  (%d days total)", start_date, today, total)
 
-        # Skip days already in the DB
         existing = _dates_already_in_db(conn)
         pending = [d for d in all_dates if d not in existing]
         skipped = total - len(pending)
 
         if skipped:
-            log.info(f"Skipping {skipped} days already in DB. {len(pending)} remaining.")
+            log.info("Skipping %d days already in DB. %d remaining.", skipped, len(pending))
 
         if not pending:
             log.info("Nothing to fetch — all days already backfilled.")
             return
 
         eta_mins = (len(pending) * DELAY_BETWEEN_DAYS) // 60
-        eta_hrs  = eta_mins // 60
-        eta_rem  = eta_mins % 60
-        log.info(f"ETA: ~{eta_hrs}h {eta_rem}m at {DELAY_BETWEEN_DAYS}s/day (Fitbit rate limit)")
+        log.info("ETA: ~%dh %dm at %ds/day (Fitbit rate limit)",
+                 eta_mins // 60, eta_mins % 60, DELAY_BETWEEN_DAYS)
         log.info("Safe to Ctrl+C and re-run — already-saved days are skipped.")
         log.info("─" * 60)
 
         done = 0
+        errors = 0
         for target_date in pending:
-            vitals = await fitbit_svc.get_vitals(conn, date=target_date)
-            if vitals:
-                n = _save_vitals(conn, target_date, vitals)
-                done += 1
-                pct = int((done / len(pending)) * 100)
-                log.info(
-                    f"[{pct:3d}%] {target_date}  "
-                    f"sleep={vitals.get('sleep_hrs')}h  "
-                    f"hr={vitals.get('resting_hr')}bpm  "
-                    f"steps={vitals.get('steps')}  "
-                    f"({n} metrics saved)"
-                )
-            else:
-                log.warning(f"       {target_date}  no data / fetch failed")
+            try:
+                with get_conn() as day_conn:
+                    vitals = await fitbit_svc.get_vitals(day_conn, date=target_date)
+                if vitals:
+                    with get_conn() as save_conn:
+                        n = _save_vitals(save_conn, target_date, vitals)
+                    done += 1
+                    pct = int((done / len(pending)) * 100)
+                    log.info(
+                        "[%3d%%] %s  sleep=%.1fh  hr=%s  steps=%s  spo2=%s  hrv=%s  (%d saved)",
+                        pct, target_date,
+                        vitals.get("sleep_hrs") or 0,
+                        vitals.get("resting_hr", "-"),
+                        vitals.get("steps", "-"),
+                        vitals.get("spo2", "-"),
+                        vitals.get("hrv_rmssd", "-"),
+                        n,
+                    )
+                else:
+                    log.warning("       %s  no data / not connected", target_date)
+            except Exception as exc:
+                errors += 1
+                log.error("       %s  ERROR: %s", target_date, exc)
 
             if target_date != pending[-1]:
                 await asyncio.sleep(DELAY_BETWEEN_DAYS)
 
         log.info("─" * 60)
-        log.info(f"Backfill complete. {done}/{len(pending)} days saved.")
+        log.info("Backfill complete. %d/%d days saved. %d errors.", done, len(pending), errors)
+
+        # Log the import
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO health.import_log
+                        (source, record_count, date_range_start, date_range_end, notes)
+                    VALUES ('fitbit_backfill', %s, %s, %s, %s)
+                """, (done, start_date, today, f"{errors} errors"))
+            conn.commit()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,15 @@
+[Unit]
+Description=healthOS — Personal health OS (Fitbit, nutrition, training, AI coaching)
+After=network.target
+
+[Service]
+User=szmyt
+Group=szmyt
+WorkingDirectory=/home/szmyt/server-services/healthOS
+EnvironmentFile=/home/szmyt/server-services/healthOS/.env
+ExecStart=/home/szmyt/server-services/healthOS/venv/bin/python main.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

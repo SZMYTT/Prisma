@@ -3,6 +3,84 @@
 
 {% block content %}
 
+<!-- Readiness score hero -->
+{% if readiness %}
+<div class="readiness-hero" style="
+  display:flex;align-items:center;gap:24px;
+  background:var(--c-card-bg);border:1px solid var(--c-border);
+  border-radius:12px;padding:20px 24px;margin-bottom:16px;
+  border-left:4px solid {{ readiness.color }};
+">
+  <div style="text-align:center;min-width:80px;">
+    <div style="font-size:48px;font-weight:800;color:{{ readiness.color }};line-height:1;">
+      {{ readiness.score }}
+    </div>
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;
+                letter-spacing:0.08em;color:{{ readiness.color }};margin-top:2px;">
+      {{ readiness.label }}
+    </div>
+    <div style="font-size:10px;color:var(--c-text-muted);margin-top:2px;">Readiness</div>
+  </div>
+
+  <div style="flex:1;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+    {% for label, val in [
+      ('Sleep', readiness.sleep_factor),
+      ('Heart Rate', readiness.hr_factor),
+      ('HRV', readiness.hrv_factor),
+      ('Strength', readiness.strength_factor)
+    ] %}
+    <div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;
+                  color:var(--c-text-muted);margin-bottom:3px;">
+        <span>{{ label }}</span><span>{{ val or '—' }}</span>
+      </div>
+      <div style="height:5px;background:var(--c-input-bg);border-radius:99px;overflow:hidden;">
+        <div style="width:{{ val or 0 }}%;height:100%;
+                    background:{% if (val or 0) >= 70 %}var(--c-success){% elif (val or 0) >= 50 %}var(--c-gold-dark){% else %}var(--c-error){% endif %};
+                    border-radius:99px;transition:width 0.5s;">
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px;min-width:120px;">
+    <a href="/activity" class="btn btn-primary btn-sm" style="text-align:center;">
+      🏋️ Log Workout
+    </a>
+    <button class="btn btn-secondary btn-sm"
+            onclick="fetch('/api/readiness/calculate',{method:'POST'}).then(()=>location.reload())"
+            style="font-size:11px;">
+      ↻ Recalculate
+    </button>
+  </div>
+</div>
+{% endif %}
+
+<!-- Today's meals -->
+{% if today_meals %}
+<div class="card" style="margin-bottom:16px;">
+  <div class="card-title">Today's Meals</div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;">
+    {% for m in today_meals %}
+    <div style="background:var(--c-input-bg);border-radius:8px;padding:8px 12px;font-size:13px;">
+      <div style="font-size:10px;text-transform:uppercase;color:var(--c-text-muted);
+                  letter-spacing:0.06em;margin-bottom:2px;">{{ m.meal_type }}</div>
+      <div style="font-weight:600;color:var(--c-text-primary);">{{ m.recipe_name }}</div>
+      {% if m.macros.kcal > 0 %}
+      <div style="font-size:11px;color:var(--c-text-muted);margin-top:2px;">
+        {{ m.macros.kcal | int }} kcal · {{ m.macros.protein_g }}g protein
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <a href="/planner" class="btn btn-secondary btn-sm" style="margin-top:10px;">
+    View Full Meal Plan →
+  </a>
+</div>
+{% endif %}
+
 <!-- Today header -->
 <div class="today-header">
   <div>
