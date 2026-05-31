@@ -35,3 +35,9 @@ HealthOSApp/*.xcodeproj/xcuserdata/
 HealthOSApp/*.xcworkspace/xcuserdata/
 HealthOSApp/DerivedData/
 
+# Large binary models and database storage
+*.onnx
+*.pem
+anythingllm-storage/
+
+
