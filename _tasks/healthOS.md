@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS health.macro_day_templates (
 
 ### Service: inventory.py — Batch Cook Vault
 
-**Status**: `[ ]`  
+**Status**: `[x]` Done  
 **Session estimate**: 20 min  
 **Folders**: `healthOS/services/`
 
@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS health.macro_day_templates (
 
 ### API: Inventory CRUD Routes + meal_logs Macro Tracking
 
-**Status**: `[ ]`  
+**Status**: `[x]` Done  
 **Session estimate**: 30 min  
 **Folders**: `healthOS/web/`
 
@@ -167,7 +167,7 @@ macros = item["macros_per_serving"] if item else {}
 
 ### Service: nutrition_optimizer.py + /api/v1/macros/today
 
-**Status**: `[ ]`  
+**Status**: `[x]` Done  
 **Session estimate**: 25 min  
 **Folders**: `healthOS/services/`, `healthOS/web/`
 
@@ -224,7 +224,7 @@ def v1_macros_today():
 
 ### Fitbit: Outbound Food Log Sync
 
-**Status**: `[ ]`  
+**Status**: `[x]` Done  
 **Session estimate**: 20 min  
 **Folders**: `healthOS/services/`, `healthOS/web/`
 

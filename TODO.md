@@ -23,10 +23,12 @@
 > Full step context: `_tasks/healthOS.md`
 
 - [x] **A-1** Schema: `meal_prep_inventory` + `macro_day_templates` tables → [`_tasks/healthOS.md#A-1`](_tasks/healthOS.md#a-1)
-- [ ] **A-2** Service: `inventory.py` — batch cook vault business logic → [`_tasks/healthOS.md#A-2`](_tasks/healthOS.md#a-2)
-- [ ] **A-3** API: Inventory CRUD routes + `meal_logs` macro columns → [`_tasks/healthOS.md#A-3`](_tasks/healthOS.md#a-3)
-- [ ] **A-4** Service: `nutrition_optimizer.py` + `GET /api/v1/macros/today` → [`_tasks/healthOS.md#A-4`](_tasks/healthOS.md#a-4)
-- [ ] **A-5** Fitbit: outbound food log sync on consume event → [`_tasks/healthOS.md#A-5`](_tasks/healthOS.md#a-5)
+- [x] **A-2** Service: `inventory.py` — batch cook vault business logic → [`_tasks/healthOS.md#A-2`](_tasks/healthOS.md#a-2)
+- [x] **A-3** API: Inventory CRUD routes + `meal_logs` macro columns → [`_tasks/healthOS.md#A-3`](_tasks/healthOS.md#a-3)
+- [x] **A-4** Service: `nutrition_optimizer.py` + `GET /api/v1/macros/today` → [`_tasks/healthOS.md#A-4`](_tasks/healthOS.md#a-4)
+- [x] **A-5** Fitbit: outbound food log sync on consume event → [`_tasks/healthOS.md#A-5`](_tasks/healthOS.md#a-5)
+
+
 
 ## 🟡 healthOS — Native Swift iOS App (Phase B)
 
